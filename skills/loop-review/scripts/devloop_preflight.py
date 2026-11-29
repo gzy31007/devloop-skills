@@ -232,7 +232,7 @@ def _eval_handoff_identity(
     ho_meta, meta_errs = parse_handoff_meta_text(ho_text) if ho_text else ({}, [])
     errs = list(ho_errs) + meta_errs
     if not ho_errs and not ho_meta.get("has_evidence"):
-        errs.append("[HANDOFF_EVIDENCE_MISSING] handoff.md missing 自测与返工验证证据")
+        errs.append("[HANDOFF_EVIDENCE_MISSING] handoff.md missing concrete 自测与返工验证证据 (command + passing result, no pending placeholders)")
     if ho_errs:
         return ho_meta, "", "", "", errs
     eff_ver, ver_errs = _validate_version(ho_meta, version)

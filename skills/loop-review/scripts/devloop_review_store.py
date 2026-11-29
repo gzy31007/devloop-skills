@@ -9,6 +9,7 @@ import pathlib
 import re
 
 from devloop_docs import split_md_row
+from devloop_evidence import PLACEHOLDER_TEXTS, is_valid_evidence
 from devloop_review_io import normalize_body
 
 META_PREFIX = "<!-- devloop:review-meta "
@@ -19,7 +20,6 @@ PASS_FIELDS = (
     "mode", "decisions_sha256", "decisions_status", "decisions_summary",
     "feature_map_sha256", "feature_map_status", "feature_map_summary",
 )
-PLACEHOLDER_TEXTS = frozenset({"", "待填", "无", "none", "tbd", "todo", "...", "n/a", "-"})
 HANDOFF_FIELD_KEYS = {
     "版本 / 主题": "version", "版本/主题": "version", "版本": "version",
     "分支": "branch", "源分支": "branch",
@@ -109,8 +109,8 @@ def parse_handoff_meta_text(text: str) -> tuple[dict[str, str], list[str]]:
         val = _clean_cell(cells[1])
         if field == "version" and val:
             val = _clean_cell(val.split("/", 1)[0])
-        elif field == "has_evidence" and val:
-            val = "1"
+        elif field == "has_evidence":
+            val = "1" if is_valid_evidence(cells[1]) else ""
         if val:
             meta[field] = val
     return meta, errors

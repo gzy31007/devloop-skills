@@ -38,7 +38,7 @@ python <loop-review-dir>/scripts/arch_gate.py --json .
 
 ## 三、文档同步、预检与锁定提交
 
-机械规则交由本地确定性检查落实，`AGENTS.md` 保持精简导航；若仓库存在可选 `CODING_STANDARDS.md`（客串在 `.loop/CODING_STANDARDS.md`），编码前读取与候选同快照的对应条款。交审前同步 `DECISIONS.md`、`FEATURE_MAP.md`、清单版本号（`package.json` / `pyproject.toml`），按 `loop-review/references/handoff.template.md` 填齐 `.loop/handoff.md`（纯分支名、完整 `基线 SHA`、契约摘要、改动范围、自测与返工验证证据、风险自检行与两份文档同步声明），再按接入模式提交：
+机械规则交由本地确定性检查落实，`AGENTS.md` 保持精简导航；若仓库存在可选 `CODING_STANDARDS.md`（客串在 `.loop/CODING_STANDARDS.md`），编码前读取与候选同快照的对应条款。交审前同步 `DECISIONS.md`、`FEATURE_MAP.md`、清单版本号（`package.json` / `pyproject.toml`），按 `loop-review/references/handoff.template.md` 填齐 `.loop/handoff.md`（纯分支名、完整 `基线 SHA`、契约摘要、改动范围、记录真实命令与 `exit 0`/`PASSED`/`通过` 等结果的自测与返工验证证据、风险自检行与两份文档同步声明），清除全部待办与预期占位并将命令中的管道符 `|` 转义为 `\|`，再按接入模式提交：
 
 | 接入模式 | 提交范围 | 交接要求 |
 | --- | --- | --- |

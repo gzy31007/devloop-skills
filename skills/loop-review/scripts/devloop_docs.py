@@ -8,7 +8,8 @@ import json
 import pathlib
 import re
 
-PLACEHOLDER_TEXTS = frozenset({"", "待填", "无", "无变更", "none", "tbd", "todo", "...", "n/a", "-"})
+from devloop_evidence import DOC_PLACEHOLDER_TEXTS as PLACEHOLDER_TEXTS, is_placeholder_note
+
 STATUS_MAP = {
     "updated": "updated",
     "已更新": "updated",
@@ -137,8 +138,7 @@ def docs_fingerprint(cwd: pathlib.Path, mode: str = "", docs_root: pathlib.Path 
 
 
 def _valid_note(note: str) -> bool:
-    cleaned = note.strip().strip("`")
-    return len(cleaned) >= 4 and cleaned.lower() not in PLACEHOLDER_TEXTS
+    return not is_placeholder_note(note)
 
 
 def _scoped_sync_lines(text: str) -> tuple[list[str], list[str]]:
