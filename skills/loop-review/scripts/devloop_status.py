@@ -34,6 +34,8 @@ def _pass_is_fresh(roots: dict, latest: dict, cur_head: str) -> bool:
     if not latest_sha or not cur_head:
         return False
     if latest_sha != cur_head:
+        if not is_ancestor(roots["cwd_git"], latest_sha, cur_head):
+            return False
         diff = run_git(["diff", "--name-only", f"{latest_sha}..HEAD"], roots["cwd_git"])
         if diff is None or diff.returncode != 0:
             return False
@@ -202,6 +204,8 @@ def _recommend_next(initialized: bool, corrupt: list[str], records: list[dict], 
         return _route(nxt, reason, pass_stale=stale)
     if _pass_is_fresh(roots, latest, cur_head):
         return _route("/loop-ship", f"latest round r{latest['round']:02d} passed; ready for /loop-ship")
+    if counts["circuit_breaker_triggered"]:
+        return _route("manual_decision", "circuit breaker triggered after 3+ rejections; pass record is stale", pass_stale=True)
     return _route("/loop-review", "code or docs changed since latest pass record", pass_stale=True)
 
 

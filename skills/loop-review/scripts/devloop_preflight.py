@@ -4,26 +4,15 @@
 from __future__ import annotations
 
 import pathlib
-import re
 
 from devloop_docs import build_doc_attestation, bytes_sha256, docs_fingerprint, resolve_mode
 from devloop_git import (
-    current_branch,
-    git_diff_name_status,
-    git_show_bytes,
-    head_sha,
-    is_ancestor,
-    is_tracked,
-    is_worktree_clean,
-    repo_prefix,
-    resolve_commit_sha,
-    resolve_git_root,
-    same_git_repo,
+    current_branch, git_diff_name_status, git_show_bytes, head_sha, is_ancestor,
+    is_tracked, is_worktree_clean, repo_prefix, resolve_commit_sha, resolve_git_root, same_git_repo,
 )
 from devloop_review_io import decode_text_bytes, verify_review_paths_ignored
-from devloop_review_store import make_scope_key, normalize_version, parse_handoff_meta_text
+from devloop_review_store import FULL_SHA_RE, HEX_SHA_PREFIX_RE, make_scope_key, normalize_version, parse_handoff_meta_text
 
-FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
 BRANCH_BAD_CHARS = set("`()（）[]<>\"'*?:\\")
 
 
@@ -48,6 +37,18 @@ def resolve_review_roots(
     }, []
 
 
+def _check_reviewed_sha(cwd: pathlib.Path, cur_head: str, reviewed_sha: str) -> list[str]:
+    raw = reviewed_sha.strip()
+    if not raw:
+        return []
+    if not HEX_SHA_PREFIX_RE.fullmatch(raw):
+        return [f"[CANDIDATE_HEAD_MISMATCH] reviewed_sha requires 7..64-char hex commit SHA, got {raw!r}"]
+    target = resolve_commit_sha(cwd, raw)
+    if not target or target != cur_head:
+        return [f"[CANDIDATE_HEAD_MISMATCH] reviewed_sha differs from HEAD ({cur_head[:12]})"]
+    return []
+
+
 def _check_worktrees_and_head(roots: dict, reviewed_sha: str) -> tuple[str, list[str]]:
     errors: list[str] = []
     if roots["state_git"] != roots["cwd_git"] and not same_git_repo(roots["cwd_git"], roots["state_git"]):
@@ -63,10 +64,8 @@ def _check_worktrees_and_head(roots: dict, reviewed_sha: str) -> tuple[str, list
     cur_head = head_sha(roots["cwd"])
     if not cur_head:
         errors.append("[HEAD_MISSING] repository has no HEAD commit; create initial baseline commit first")
-    elif reviewed_sha.strip():
-        target = resolve_commit_sha(roots["cwd"], reviewed_sha.strip())
-        if not target or target != cur_head:
-            errors.append(f"[CANDIDATE_HEAD_MISMATCH] reviewed_sha differs from HEAD ({cur_head[:12]})")
+    else:
+        errors += _check_reviewed_sha(roots["cwd"], cur_head, reviewed_sha)
     return cur_head, errors
 
 
@@ -171,7 +170,7 @@ def _validate_baseline_and_diff(
     raw_base = cli_base or ho_base
     if not raw_base:
         return "", [], ["[BASELINE_MISSING] full baseline SHA required via --baseline or handoff.md"]
-    if not FULL_SHA_RE.match(raw_base):
+    if not FULL_SHA_RE.fullmatch(raw_base):
         return "", [], [f"[BASELINE_INVALID] full commit SHA required, got {raw_base!r}"]
     resolved = resolve_commit_sha(roots["cwd"], raw_base)
     if not resolved:

@@ -85,7 +85,7 @@ def _cmd_docs_fingerprint(args: argparse.Namespace) -> int:
 def _cmd_preflight(args: argparse.Namespace) -> int:
     code, payload = run_preflight(
         pathlib.Path(args.cwd), state_root=args.state_root, docs_root=args.docs_root,
-        mode=args.mode, version=args.version, branch=args.branch, baseline=args.baseline,
+        mode=args.mode, version=args.version, branch=args.branch, baseline=args.baseline, reviewed_sha=args.reviewed_sha,
     )
     _emit(payload, args.json)
     return code
@@ -101,6 +101,7 @@ def _cmd_review_record(args: argparse.Namespace) -> int:
         dec_status=args.decisions_status, dec_summary=args.decisions_summary,
         feat_status=args.feature_map_status, feat_summary=args.feature_map_summary,
         base_dec_sha=args.baseline_decisions_sha, base_feat_sha=args.baseline_feature_map_sha,
+        breaker_continue_sha=args.breaker_continue_sha,
     )
     _emit(payload, args.json)
     return code
@@ -153,14 +154,14 @@ def _add_str_args(parser: argparse.ArgumentParser, names: tuple[str, ...]) -> No
 
 def _add_review_parsers(sub) -> None:
     p_pf = sub.add_parser("preflight", help="Run read-only preflight checks before review.")
-    _add_str_args(p_pf, ("--state-root", "--docs-root", "--version", "--branch", "--baseline"))
+    _add_str_args(p_pf, ("--state-root", "--docs-root", "--version", "--branch", "--baseline", "--reviewed-sha"))
     p_pf.add_argument("--cwd", default=".")
     p_pf.add_argument("--mode", default="", choices=["", "own", "external"])
     p_pf.add_argument("--json", action="store_true")
     p_pf.set_defaults(handler=_cmd_preflight)
 
     p_rec = sub.add_parser("review-record", help="Append immutable review verdict record under .loop/reviews/.")
-    _add_str_args(p_rec, ("--state-root", "--docs-root", "--version", "--branch", "--baseline", "--reviewed-sha", "--summary", "--body-file", "--body", "--decisions-status", "--decisions-summary", "--feature-map-status", "--feature-map-summary", "--baseline-decisions-sha", "--baseline-feature-map-sha"))
+    _add_str_args(p_rec, ("--state-root", "--docs-root", "--version", "--branch", "--baseline", "--reviewed-sha", "--breaker-continue-sha", "--summary", "--body-file", "--body", "--decisions-status", "--decisions-summary", "--feature-map-status", "--feature-map-summary", "--baseline-decisions-sha", "--baseline-feature-map-sha"))
     p_rec.add_argument("--cwd", default=".")
     p_rec.add_argument("--mode", default="", choices=["", "own", "external"])
     p_rec.add_argument("--verdict", required=True, choices=["reject", "pending", "pass"])

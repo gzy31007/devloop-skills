@@ -69,5 +69,5 @@
 | 预检与工作树洁净 | 审查前运行 `devloop_ops.py preflight` 通过；落盘前后 `git status --porcelain` 为空，源码、测试、配置与 `.loop/handoff.md` 零改动 |
 | 落盘通道 | 裁决正文经 UTF-8 stdin 或仓库外 `--body-file` 传入 `devloop_ops.py review-record` |
 | 跨工作区审查 | 隔离 worktree 审查时，通过 `--state-root`、`--docs-root` 与 `--branch` 关联主工作区状态和文档 |
-| 快照绑定落盘 | 落盘显式绑定第 0 步 `--reviewed-sha` 与同参数集合（`mode`/`branch`/`state-root`/`docs-root`），并复核文档、交接与客串可选配置指纹未漂移 |
+| 快照绑定落盘 | 落盘显式绑定第 0 步 `--reviewed-sha` 与同参数集合（`mode`/`branch`/`state-root`/`docs-root`）；熔断后仅凭当轮用户明确授权追加 `--breaker-continue-sha <candidate_sha>`，并复核文档、交接与客串可选配置指纹未漂移 |
 | 完整覆盖后落盘 | 全部适用维度完成排查并收齐证据后再单次调用 `review-record` 落盘 |

@@ -11,6 +11,7 @@ from devloop_git import current_branch, head_sha, is_worktree_clean, resolve_com
 from devloop_preflight import evaluate_preflight, load_handoff_content, resolve_review_roots
 from devloop_review_io import acquire_review_lock, atomic_write_new, read_body_outside_repo
 from devloop_review_store import (
+    FULL_SHA_RE,
     body_sha256,
     count_rejects,
     derive_summary,
@@ -31,10 +32,31 @@ def _pending_fingerprints(pf: dict) -> dict[str, str]:
     }
 
 
+def _normalize_breaker_sha(raw: str) -> tuple[str, str]:
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return "", ""
+    if not FULL_SHA_RE.fullmatch(cleaned):
+        return "", f"[BREAKER_SHA_INVALID] --breaker-continue-sha requires full commit SHA, got {raw.strip()!r}"
+    return cleaned, ""
+
+
+def _check_breaker_gate(records: list[dict], cur_head: str, breaker_sha: str) -> tuple[bool, str]:
+    if not count_rejects(records)["circuit_breaker_triggered"]:
+        return False, ""
+    if not breaker_sha:
+        return True, "[CIRCUIT_BREAKER_ACTIVE] 3+ rejections recorded; STOP and wait for explicit user decision (never auto-supply --breaker-continue-sha without current-turn user authorization)"
+    if breaker_sha != cur_head.lower():
+        return True, f"[BREAKER_SHA_MISMATCH] --breaker-continue-sha differs from candidate HEAD ({cur_head[:12]})"
+    return True, ""
+
+
 def _same_attempt(
     latest: dict, verdict: str, sha: str, b_sha: str, category: str,
-    attest: dict | None, pending_fp: dict | None = None,
+    attest: dict | None, pending_fp: dict | None = None, breaker_sha: str = "",
 ) -> bool:
+    if latest.get("breaker_authorized_sha") and breaker_sha != latest["breaker_authorized_sha"]:
+        return False
     if latest["verdict"] != verdict or latest["reviewed_sha"] != sha or latest["body_sha256"] != b_sha:
         return False
     if verdict == "reject":
@@ -51,7 +73,7 @@ def _same_attempt(
 def _build_record_meta(
     verdict: str, category: str, eff_ver: str, eff_br: str, next_round: int,
     cur_head: str, reviewer: str, b_sha: str, summary: str, attest: dict | None,
-    pending_fp: dict | None = None,
+    pending_fp: dict | None = None, breaker_authorized_sha: str = "",
 ) -> dict:
     meta: dict = {
         "version": eff_ver,
@@ -70,6 +92,8 @@ def _build_record_meta(
         meta.update(pending_fp)
     if verdict == "pass" and attest:
         meta.update(attest)
+    if breaker_authorized_sha:
+        meta["breaker_authorized_sha"] = breaker_authorized_sha
     return meta
 
 
@@ -100,7 +124,7 @@ def _verify_lock_drift(roots: dict, pf: dict) -> list[str]:
 
 def _write_locked_record(
     roots: dict, pf: dict, verdict: str, category: str, reviewer: str,
-    norm_body: str, summary: str, attest: dict | None,
+    norm_body: str, summary: str, attest: dict | None, breaker_sha: str = "",
 ) -> tuple[int, dict]:
     scope_key, eff_ver, eff_br, cur_head = pf["scope_key"], pf["version"], pf["branch"], pf["candidate_sha"]
     b_sha = body_sha256(norm_body)
@@ -113,15 +137,32 @@ def _write_locked_record(
         records, rec_errs = list_scope_records(scope_dir)
         if rec_errs:
             return 1, {"status": "FAILED", "violations": rec_errs}
-        if records and _same_attempt(records[-1], verdict, cur_head, b_sha, category, attest, pending_fp=_pending_fingerprints(pf) if verdict == "pending" else None):
+        pend_fp = _pending_fingerprints(pf) if verdict == "pending" else None
+        if records and _same_attempt(records[-1], verdict, cur_head, b_sha, category, attest, pending_fp=pend_fp, breaker_sha=breaker_sha):
             return 0, {"status": "PASSED", "idempotent": True, "scope_key": scope_key, "record": records[-1], **count_rejects(records)}
+        breaker_active, breaker_err = _check_breaker_gate(records, cur_head, breaker_sha)
+        if breaker_err:
+            return 1, {"status": "FAILED", "violations": [breaker_err]}
         next_round = (records[-1]["round"] + 1) if records else 1
-        pending_fp = _pending_fingerprints(pf) if verdict == "pending" else None
-        meta = _build_record_meta(verdict, category, eff_ver, eff_br, next_round, cur_head, reviewer, b_sha, eff_sum, attest, pending_fp=pending_fp)
+        meta = _build_record_meta(
+            verdict, category, eff_ver, eff_br, next_round, cur_head, reviewer, b_sha, eff_sum, attest,
+            pending_fp=pend_fp, breaker_authorized_sha=(cur_head if breaker_active else ""),
+        )
         target = scope_dir / f"r{next_round:02d}-{verdict}.md"
         atomic_write_new(target, format_review_doc(meta, norm_body))
         saved = {**meta, "filename": target.name, "path": str(target)}
         return 0, {"status": "PASSED", "idempotent": False, "scope_key": scope_key, "record": saved, **count_rejects(records + [saved])}
+
+
+def _validate_record_inputs(verdict: str, category: str, breaker_continue_sha: str) -> tuple[str, int, list[str]]:
+    if verdict not in ("reject", "pending", "pass"):
+        return "", 2, [f"[INVALID_VERDICT] unsupported verdict: {verdict!r}"]
+    if verdict == "reject" and category not in ("method", "env"):
+        return "", 2, ["[CATEGORY_REQUIRED] --category method|env required for reject"]
+    breaker_sha, b_err = _normalize_breaker_sha(breaker_continue_sha)
+    if b_err:
+        return "", 1, [b_err]
+    return breaker_sha, 0, []
 
 
 def run_review_record(
@@ -129,12 +170,11 @@ def run_review_record(
     mode: str = "", version: str = "", branch: str = "", baseline: str = "", reviewed_sha: str = "",
     reviewer: str = "loop-review", summary: str = "", body_file: str = "", body_text: str = "",
     dec_status: str = "", dec_summary: str = "", feat_status: str = "", feat_summary: str = "",
-    base_dec_sha: str = "", base_feat_sha: str = "",
+    base_dec_sha: str = "", base_feat_sha: str = "", breaker_continue_sha: str = "",
 ) -> tuple[int, dict]:
-    if verdict not in ("reject", "pending", "pass"):
-        return 2, {"status": "FAILED", "violations": [f"[INVALID_VERDICT] unsupported verdict: {verdict!r}"]}
-    if verdict == "reject" and category not in ("method", "env"):
-        return 2, {"status": "FAILED", "violations": ["[CATEGORY_REQUIRED] --category method|env required for reject"]}
+    breaker_sha, bad_code, bad_errs = _validate_record_inputs(verdict, category, breaker_continue_sha)
+    if bad_code:
+        return bad_code, {"status": "FAILED", "violations": bad_errs}
     pf_code, pf, roots, attest = evaluate_preflight(
         cwd, state_root=state_root, docs_root=docs_root, mode=mode,
         version=version, branch=branch, baseline=baseline, reviewed_sha=reviewed_sha,
@@ -144,13 +184,16 @@ def run_review_record(
     if pf_code == 2 or roots is None:
         return 2, {"status": "FAILED", "violations": pf["violations"]}
     errors = list(pf["violations"])
+    cand_sha = pf.get("candidate_sha", "")
+    if breaker_sha and cand_sha and breaker_sha != cand_sha.lower():
+        errors.append(f"[BREAKER_SHA_MISMATCH] --breaker-continue-sha differs from candidate HEAD ({cand_sha[:12]})")
     norm_body, body_err = read_body_outside_repo(body_file, body_text, roots["cwd"], roots["cwd_git"], roots["state_git"])
     if body_err:
         errors.append(body_err)
     if errors:
         return 1, {"status": "FAILED", "violations": errors}
     return _write_locked_record(
-        roots, pf, verdict, category, reviewer, norm_body, summary, attest if verdict == "pass" else None,
+        roots, pf, verdict, category, reviewer, norm_body, summary, attest if verdict == "pass" else None, breaker_sha=breaker_sha,
     )
 
 

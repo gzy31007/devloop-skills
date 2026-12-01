@@ -15,6 +15,8 @@ from devloop_review_io import normalize_body
 META_PREFIX = "<!-- devloop:review-meta "
 META_SUFFIX = " -->"
 RECORD_NAME_RE = re.compile(r"^r(\d{2,})-(reject|pending|pass)\.md$")
+FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
+HEX_SHA_PREFIX_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 COMMON_TEXT_FIELDS = ("version", "branch", "verdict", "reviewed_sha", "reviewer", "created_at", "body_sha256", "summary")
 PASS_FIELDS = (
     "mode", "decisions_sha256", "decisions_status", "decisions_summary",
@@ -149,6 +151,13 @@ def _missing_str_key(meta: dict, keys: tuple[str, ...]) -> str:
     return ""
 
 
+def _breaker_auth_ok(meta: dict) -> bool:
+    if "breaker_authorized_sha" not in meta:
+        return True
+    val = meta.get("breaker_authorized_sha")
+    return isinstance(val, str) and bool(FULL_SHA_RE.fullmatch(val)) and val == meta.get("reviewed_sha")
+
+
 def _validate_meta_fields(meta: object, exp_round: int, exp_verdict: str, name: str) -> str:
     if not isinstance(meta, dict):
         return f"[REVIEW_RECORD_CORRUPT] {name}: metadata must be JSON object"
@@ -165,6 +174,8 @@ def _validate_meta_fields(meta: object, exp_round: int, exp_verdict: str, name: 
         p_miss = _missing_str_key(meta, PASS_FIELDS)
         if p_miss:
             return f"[REVIEW_RECORD_CORRUPT] {name}: missing pass attestation {p_miss}"
+    if not _breaker_auth_ok(meta):
+        return f"[REVIEW_RECORD_CORRUPT] {name}: invalid breaker_authorized_sha"
     return ""
 
 

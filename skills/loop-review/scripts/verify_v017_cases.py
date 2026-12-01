@@ -113,7 +113,7 @@ def _check_k1_cli_and_worktree(work: pathlib.Path, cwd_d: pathlib.Path, bad_d: p
     assert json.loads(_reap(["--status", "--cwd", str(cwd_d), "--json"], cwd_d, env).stdout)["ports_source"] == "config"
     assert json.loads(_reap(["--status", "--cwd", str(cwd_d), "--ports", "18751", "--json"], cwd_d, env).stdout)["ports_source"] == "cli"
     s_none = _reap(["--status", "--cwd", str(cwd_d), "--ports", "NONE", "--json"], cwd_d, env)
-    assert json.loads(s_none.stdout) == {"checked_ports": "none", "ports_source": "cli", "listening": {}}
+    assert json.loads(s_none.stdout) == {"checked_ports": "none", "ports_source": "cli", "probe_status": "disabled", "listening": {}}
     assert _reap(["--status", "--cwd", str(bad_d)], bad_d, env).returncode == 2
     assert _reap(["--cwd", str(cwd_d), sys.executable, "-c", "print('ok')"], cwd_d, env).returncode == 0
     for r_bad in (_reap(["--cwd", str(cwd_d), "--ports", "99999", sys.executable, "-c", "print(1)"], cwd_d, env), _reap(["--cwd", str(bad_d), sys.executable, "-c", "print(1)"], bad_d, env)):

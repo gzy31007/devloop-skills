@@ -21,17 +21,23 @@ description: Breaker 独立盲审：第 0 步先跑只读 preflight 与熔断检
 
 ## 二、第 0 步预检与全维通扫流程
 
-第 0 步「预检与熔断（唯一早退点）」：运行 `review-status` 与 `preflight`（跨 worktree 补 `--state-root`、`--docs-root`、`--branch`）。满 3 次打回直接停在人工裁决；`preflight` 失败立即秒退列出修复项指回 `/loop-build`（零写入 `rNN-reject.md`、零计入熔断）。
+第 0 步「预检与熔断（唯一早退点）」：运行 `review-status` 与 `preflight`（跨 worktree 补 `--state-root`、`--docs-root`、`--branch`）。`preflight` 失败或存在 `corrupt_records` 时立即秒退列出修复项（零写入记录、零计入熔断）。
+
+| 第 0 步熔断与授权状态 | 动作与作用域约束 |
+| --- | --- |
+| 普通调用且 `circuit_breaker_triggered == true` | 立即停在人工裁决（零写入记录），列出 `.loop/reviews/<scope-key>/` 路径并提示可通过 `/loop-review 继续审查当前候选` 授权单轮续审 |
+| 本轮明确授权续审（如 `/loop-review 继续审查当前候选`，可选附目标提交 SHA） | 仍执行 `preflight`（用户指定 SHA 时传 `--reviewed-sha <SHA>`）并在同一轮直入第 1~4 步；`preflight` 失败或 SHA 偏差即停手，原授权作废 |
+| 单候选单次消耗边界 | 授权仅绑定第 0 步 `candidate_sha` 当次落盘；后续新候选、变更或漂移退回人工裁决，历史打回、快照核验与零改动边界保持不变 |
 
 通过第 0 步后，记录本次 `preflight` 返回的 `candidate_sha`、`handoff_sha256`、`doc_fingerprints`、`diff_files` 与最新轮号（客串模式同步记录忽略目录中可选 `CODING_STANDARDS.md` 与生效影子配置摘要）。第 1~4 步执行单一只读审查者全维通扫：命中普通 P1 仅登记至待汇总清单，继续完成剩余步骤与全部 `diff_files`。
 
 | 步骤 | 核心动作 | P1 登记重点 |
 | --- | --- | --- |
 | 1. 范围、契约与 Diff 全量审读 | 按主题合并并行只读读取（每批 6~8 份文件，源码与对应测试同批，合并只读命令时逐条核对退出码；宿主仅支持串行时顺序读完），逐条目核查 `preflight` 返回的 `diff_files` 无遗漏：重命名/复制（`R*`/`C*`）核对 `old_path -> path` 两端，删除（`D`）核对基线移除影响，修改/新增核对爆炸半径、寻址键一致性、`FEATURE_MAP.md` 与 `DECISIONS.md` 同步声明 | 越界改动、寻址键混用误伤、漏删残留、文档漏更或与实现矛盾 |
-| 2. 真实结果与单测排查 | 按测试体量设置 `reap_and_run.py --timeout` 预算（轻量单测与静态检查 `60~120s`、常规集成测试 `300s`、浏览器 E2E 与全量套件 `600s`；退出码 `124` 记超时失败并禁止重试掩盖），重跑端到端入口与缺陷回归，排查过度 Mock、弱断言与削弱原测试 | 命令失败、旧功能退化、凑数单测或削弱断言掩盖缺陷 |
+| 2. 真实结果与单测排查 | 按测试体量设置 `reap_and_run.py --timeout` 预算（轻量单测与静态检查 `60~120s`、常规集成测试 `300s`、浏览器 E2E 与全量套件 `600s`；退出码 `124` 记超时失败并禁止重试掩盖；区分 `REAPER_PROBE_PERMISSION_DENIED` / `REAPER_SPAWN_*` 环境诊断码与子进程测试失败退出码），重跑端到端入口与缺陷回归，排查过度 Mock、弱断言与削弱原测试 | 命令失败、旧功能退化、凑数单测或削弱断言掩盖缺陷 |
 | 3. Web 浏览器闭环 | 按 `review-checklist.md` 核查控制台报错/白屏、预期外 4xx/5xx、对称路径、存储拒访/超限回滚与多视图一致；子代理缺浏览器权限时由外层对同一 `candidate_sha` 补验浏览器后再汇总落盘一次；无浏览器环境且已存在任意 P1 时直写 `rNN-reject.md` 并标 `PENDING_ENV(无浏览器环境)`（`N/A` 仅限无 Web 场景），受运行阻塞标 `BLOCKED_BY:<P1-x>`，仅其余适用检查全绿且零 P1、唯一缺口为无浏览器时写 `rNN-pending.md` | 首屏/控制台报错、预期外 4xx/5xx、连点误删、存储静默丢数、多视图失步 |
 | 4. 属性、故障注入与架构门禁 | 重跑固定种子属性测试并选做 2~4 项高风险故障注入；自研模式运行 `arch_gate.py --json .`，客串模式按上游原生检查与适用影子配置执行门禁并核对上游工作树洁净 | 属性缺失或打穿已声明契约、静态门禁失败、客串污染上游工作树 |
-| 5. 汇总裁决与快照绑定落盘 | 每 3 版核查行为等价减法重构；全部适用维度收齐后按根因聚合去重并顺次编号 `P1-1..N`；核对覆盖状态表无漏维、工作树洁净、最新轮号未变更且 `handoff`/文档与第 0 步指纹一致；由单一写入方显式传入 `--reviewed-sha <第0步候选SHA>`（及同次 `mode`/`branch`/`state-root`/`docs-root`）调用一次 `review-record` 落盘，漂移即作废旧证据重检 | 漏维未覆盖、工作树非洁净、候选或文档/交接快照漂移 |
+| 5. 汇总裁决与快照绑定落盘 | 每 3 版核查行为等价减法重构；全部适用维度收齐后按根因聚合去重并顺次编号 `P1-1..N`；核对覆盖状态表无漏维、工作树洁净、最新轮号未变更且 `handoff`/文档与第 0 步指纹一致；由单一写入方显式传入 `--reviewed-sha <第0步候选SHA>`（及同次 `mode`/`branch`/`state-root`/`docs-root`；仅当触发熔断且当轮用户明确授权续审时追加 `--breaker-continue-sha <第0步候选SHA>`，严禁未获当轮明确授权自动补填该参数）调用一次 `review-record` 落盘，漂移即作废旧证据重检 | 漏维未覆盖、工作树非洁净、候选或文档/交接快照漂移 |
 
 ### 分层止损矩阵
 
@@ -61,10 +67,11 @@ description: Breaker 独立盲审：第 0 步先跑只读 preflight 与熔断检
 | 维持 P1 交人工裁决 | 缩减已有承诺、支持路径静默丢数据、基线不明或复现证据矛盾 |
 
 ```bash
-# 第 0 步只读预检（跨 worktree 补 --state-root <主工作区> --docs-root <文档根> --branch <分支>）
+# 第 0 步读取路由与只读预检（跨 worktree 补 --state-root <主工作区> --docs-root <文档根> --branch <分支>；指定提交补 --reviewed-sha <SHA>）
+python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --json
 python <loop-review-dir>/scripts/devloop_ops.py preflight --cwd . --json
 
-# 汇总后绑定第 0 步 candidate_sha 单次落盘（reject / pending / pass）
+# 汇总后绑定第 0 步 candidate_sha 单次落盘（reject / pending / pass；熔断续审仅在当轮明确授权时附 --breaker-continue-sha <candidate_sha>）
 python <loop-review-dir>/scripts/devloop_ops.py review-record --cwd . --reviewed-sha <candidate_sha> --verdict reject --category method --reviewer loop-review --json < /tmp/verdict.md
 python <loop-review-dir>/scripts/devloop_ops.py review-record --cwd . --reviewed-sha <candidate_sha> --verdict pending --reviewer loop-review --json < /tmp/verdict.md
 python <loop-review-dir>/scripts/devloop_ops.py review-record --cwd . --reviewed-sha <candidate_sha> --verdict pass --reviewer loop-review --json < /tmp/verdict.md
@@ -94,8 +101,8 @@ python <loop-review-dir>/scripts/devloop_ops.py review-record --cwd . --reviewed
 | 脚本 | 职责 |
 | --- | --- |
 | `arch_gate.py` / `arch_js.py` | Python 与 TS/JS 行数、复杂度、循环依赖与 `generated_paths` 门禁 |
-| `reap_and_run.py` / `devloop_ports.py` | 跨平台进程树超时与回环端口解析/清理，支持读取 `.loop/config.json` 的 `ports`、`--state-root`、`--status --json` 与 `none` |
+| `reap_and_run.py` / `devloop_ports.py` / `devloop_probe.py` | 跨平台进程树超时、启动/锁权限诊断与分层回环端口探测清理（主探测、`/proc/net/tcp`、`netstat`/`ss` 只读后备及 `none`） |
 | `devloop_ops.py` | 统一 CLI：`resolve-kit`、`init`、`docs-fingerprint`、`preflight`、`review-record`、`review-status`、`ship-record`、`review-archive`、`release-gate` |
 | `devloop_git.py` / `devloop_markers.py` / `devloop_docs.py` / `devloop_init.py` / `devloop_gate.py` / `devloop_ship.py` | Git 校验与差异清单、标记块、文档指纹、幂等初始化、两阶段发版门禁、发版凭据与共同校验 |
 | `devloop_preflight.py` / `devloop_stale.py` / `devloop_status.py` / `devloop_evidence.py` / `devloop_review_io.py` / `devloop_review_store.py` / `devloop_reviews.py` / `devloop_archive.py` | 只读预检、滞留归档交接检测、路由状态、证据与摘要校验、作用域存储、并发锁、不可覆盖裁决落盘、抗崩溃整目录归档 |
-| `verify_scripts.py` / `verify_ops_cases.py` / `verify_preflight_cases.py` / `verify_review_cases.py` / `verify_gate_cases.py` / `verify_ship_retro_cases.py` / `verify_v017_cases.py` / `verify_evidence_cases.py` | 隔离自测套件，验证预检、证据与文档校验、双向交接、发版复盘、门禁、端口与滞留升级用例、禁语规则与自身架构门禁 |
+| `verify_scripts.py` / `verify_ops_cases.py` / `verify_preflight_cases.py` / `verify_review_cases.py` / `verify_gate_cases.py` / `verify_ship_retro_cases.py` / `verify_v017_cases.py` / `verify_evidence_cases.py` / `verify_v019_cases.py` | 隔离自测套件，验证预检、证据与文档校验、双向交接、熔断续审与端口探测诊断、发版复盘、门禁、禁语规则与自身架构门禁 |

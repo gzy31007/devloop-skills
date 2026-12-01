@@ -19,7 +19,7 @@ from devloop_ship import (
     check_same_repo_and_clean,
     locate_active_scope,
 )
-from reap_and_run import probe_ports
+from devloop_probe import PortProbeError, ProbePermissionError, probe_ports
 
 
 def _check_manifest_versions(cwd: pathlib.Path, tag: str) -> list[str]:
@@ -49,7 +49,9 @@ def _check_ports(roots: dict, ports: str) -> list[str]:
     try:
         active = probe_ports(eff_ports)
         return [f"[PORTS_ACTIVE] active listeners on {eff_ports}: {active}"] if active else []
-    except (ValueError, RuntimeError) as exc:
+    except ProbePermissionError as exc:
+        return [f"[PORT_PROBE_PERMISSION_DENIED] {exc}"]
+    except (ValueError, PortProbeError, RuntimeError) as exc:
         return [f"[PORT_PROBE_ERROR] {exc}"]
 
 

@@ -127,10 +127,13 @@ def _check_pending_breaker_and_pass(repo: pathlib.Path) -> str:
 
 
 def _check_post_breaker_pending_and_pass(repo: pathlib.Path) -> str:
-    code, r5 = _ops("review-record", "--cwd", str(repo), "--verdict", "pending", cwd=repo, stdin_text="# 熔断后 pending\n待人工裁决。\n")
+    cur_head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    c_blk, r_blk = _ops("review-record", "--cwd", str(repo), "--verdict", "pending", cwd=repo, stdin_text="# 熔断阻断\n未授权。\n")
+    assert c_blk == 1 and any("[CIRCUIT_BREAKER_ACTIVE]" in v for v in r_blk["violations"]), r_blk
+    code, r5 = _ops("review-record", "--cwd", str(repo), "--verdict", "pending", "--breaker-continue-sha", cur_head, cwd=repo, stdin_text="# 熔断后 pending\n待人工裁决。\n")
     assert code == 0 and _ops("review-status", "--cwd", str(repo), cwd=repo)[1]["recommended_next"] == "manual_decision", r5
-    code, r6 = _ops("review-record", "--cwd", str(repo), "--verdict", "pass", cwd=repo, stdin_text="# 全绿放行\n全部修复并通过。\n")
-    assert code == 0 and r6["record"]["round"] == 6, r6
+    code, r6 = _ops("review-record", "--cwd", str(repo), "--verdict", "pass", "--breaker-continue-sha", cur_head, cwd=repo, stdin_text="# 全绿放行\n全部修复并通过。\n")
+    assert code == 0 and r6["record"]["round"] == 6 and r6["record"]["breaker_authorized_sha"] == cur_head, r6
     scope_dir = pathlib.Path(r6["record"]["path"]).parent
     assert all((scope_dir / n).is_file() for n in ("r01-reject.md", "r02-reject.md", "r03-pending.md", "r04-reject.md", "r05-pending.md", "r06-pass.md"))
     return r6["scope_key"]

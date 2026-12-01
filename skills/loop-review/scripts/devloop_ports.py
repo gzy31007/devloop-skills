@@ -3,11 +3,84 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import pathlib
+import tempfile
+import time
 
 DEFAULT_PORTS_SPEC = "18700-18799"
+LOCK_ENV = "OMB_REAPER_LOCK_HELD"
+LOCK_FILE_ENV = "OMB_REAPER_LOCK_FILE"
+DEFAULT_LOCK = pathlib.Path(tempfile.gettempdir()) / "devloop-reaper.lock"
+
+
+class LockPermissionError(OSError):
+    """Lock creation or acquisition was denied by OS/sandbox permissions."""
+
+
+def lock_file() -> pathlib.Path:
+    override = os.environ.get(LOCK_FILE_ENV)
+    return pathlib.Path(override).expanduser() if override else DEFAULT_LOCK
+
+
+def _unlock(handle) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def _lock(handle, wait_sec: float, path: pathlib.Path) -> None:
+    retry_errnos = (errno.EACCES, getattr(errno, "EDEADLK", errno.EACCES)) if os.name == "nt" else (errno.EWOULDBLOCK, errno.EAGAIN)
+    deadline = time.monotonic() + max(5.0, float(wait_sec))
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError as exc:
+            if exc.errno not in retry_errnos:
+                raise LockPermissionError(f"cannot lock {path}: {exc}") from exc
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"timed out waiting for {path}")
+            time.sleep(0.1)
+
+
+@contextlib.contextmanager
+def acquire_lock(wait_sec: float):
+    if os.environ.get(LOCK_ENV) == "1":
+        yield
+        return
+    path = lock_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path, "a+b")
+    except (PermissionError, IsADirectoryError) as exc:
+        raise LockPermissionError(f"cannot open lock {path}: {exc}") from exc
+    except OSError as exc:
+        if exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+            raise LockPermissionError(f"cannot open lock {path}: {exc}") from exc
+        raise
+    try:
+        _lock(handle, wait_sec, path)
+        yield
+    finally:
+        _unlock(handle)
+        handle.close()
 
 
 def is_none_ports(spec: str | None) -> bool:

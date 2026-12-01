@@ -2,27 +2,33 @@
 """Cross-platform process-tree timer and loopback port cleaner. Stdlib only."""
 
 import argparse
-import contextlib
 import json
 import os
 import pathlib
 import signal
-import socket
 import subprocess
 import sys
-import tempfile
 import time
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from devloop_ports import DEFAULT_PORTS_SPEC, is_none_ports, parse_ports, resolve_ports
+from devloop_ports import (
+    DEFAULT_LOCK,
+    DEFAULT_PORTS_SPEC,
+    LOCK_ENV,
+    LOCK_FILE_ENV,
+    LockPermissionError,
+    acquire_lock,
+    is_none_ports,
+    lock_file,
+    parse_ports,
+    resolve_ports,
+)
+from devloop_probe import PortProbeError, ProbePermissionError, probe_ports, probe_ports_detailed
 
-LOCK_ENV = "OMB_REAPER_LOCK_HELD"
-LOCK_FILE_ENV = "OMB_REAPER_LOCK_FILE"
 ALLOWED_ROOT_ENV = "OMB_REAPER_ALLOWED_ROOT"
-DEFAULT_LOCK = pathlib.Path(tempfile.gettempdir()) / "devloop-reaper.lock"
 
 
 def configure_stdio():
@@ -40,96 +46,6 @@ def sandbox_env():
     return env
 
 
-def lock_file():
-    override = os.environ.get(LOCK_FILE_ENV)
-    return pathlib.Path(override).expanduser() if override else DEFAULT_LOCK
-
-
-@contextlib.contextmanager
-def acquire_lock(wait_sec):
-    if os.environ.get(LOCK_ENV) == "1":
-        yield
-        return
-    path = lock_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(path, "a+b")
-    try:
-        _lock(handle, wait_sec, path)
-        yield
-    finally:
-        _unlock(handle)
-        handle.close()
-
-
-def _lock(handle, wait_sec, path):
-    deadline = time.monotonic() + max(5.0, float(wait_sec))
-    while True:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
-        except OSError:
-            if time.monotonic() >= deadline:
-                raise TimeoutError(f"timed out waiting for {path}")
-            time.sleep(0.1)
-
-
-def _unlock(handle):
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    except OSError:
-        pass
-
-
-def _probe_windows_ports(port_set):
-    proc = subprocess.run(
-        ["netstat", "-ano", "-p", "TCP"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"netstat failed with exit code {proc.returncode}: {proc.stderr.strip()}")
-    found = {}
-    for line in proc.stdout.splitlines():
-        parts = line.split()
-        if len(parts) < 5 or parts[0].upper() != "TCP" or parts[3].upper() != "LISTENING" or ":" not in parts[1]:
-            continue
-        port_text = parts[1].rsplit(":", 1)[1]
-        if port_text.isdigit() and parts[4].isdigit():
-            port, pid = int(port_text), int(parts[4])
-            if port in port_set and pid > 0:
-                found.setdefault(port, set()).add(pid)
-    return {port: sorted(pids) for port, pids in sorted(found.items())}
-
-
-def _probe_posix_ports(ports):
-    found = {}
-    for port in ports:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.05)
-            if sock.connect_ex(("127.0.0.1", port)) == 0:
-                found[port] = []
-    return found
-
-
-def probe_ports(spec=DEFAULT_PORTS_SPEC):
-    """Return {port: [pids...]} for active listeners within `spec`."""
-    if is_none_ports(spec):
-        return {}
-    ports = parse_ports(spec)
-    return _probe_windows_ports(set(ports)) if os.name == "nt" else _probe_posix_ports(ports)
-
-
 def port_pids(spec=DEFAULT_PORTS_SPEC):
     if is_none_ports(spec):
         return {}
@@ -142,7 +58,13 @@ def flatten(mapping):
 
 def kill_tree(pid):
     if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)
+        except OSError:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
         return
     try:
         os.killpg(os.getpgid(pid), signal.SIGKILL)
@@ -164,11 +86,21 @@ def reap_new(baseline, spec=DEFAULT_PORTS_SPEC):
     return new_pids, sorted(flatten(port_pids(spec)) - baseline)
 
 
-def _spawn(cmd, cwd):
-    options = {"cwd": str(cwd), "env": sandbox_env()}
+def _spawn_checked(cmd, work_dir):
+    options = {"cwd": str(work_dir), "env": sandbox_env()}
     if os.name != "nt":
         options["start_new_session"] = True
-    return subprocess.Popen(cmd, **options)
+    try:
+        return subprocess.Popen(cmd, **options), 0
+    except FileNotFoundError as exc:
+        print(f"REAPER_SPAWN_NOT_FOUND: {cmd[0]}: {exc}", file=sys.stderr)
+        return None, 127
+    except PermissionError as exc:
+        print(f"REAPER_SPAWN_PERMISSION_DENIED: {cmd[0]}: {exc}", file=sys.stderr)
+        return None, 126
+    except OSError as exc:
+        print(f"REAPER_SPAWN_ERROR: {cmd[0]}: {exc}", file=sys.stderr)
+        return None, 126
 
 
 def _check_work_dir(cwd):
@@ -206,46 +138,80 @@ def run_with_reaper(cmd, timeout_sec, cwd, spec="", fallback_cwd=""):
     try:
         with acquire_lock(timeout_sec):
             return _execute(cmd, timeout_sec, work_dir, eff_spec)
+    except LockPermissionError as exc:
+        print(f"REAPER_LOCK_PERMISSION_DENIED: {exc}", file=sys.stderr)
+        return 126
     except TimeoutError as exc:
         print(f"REAPER_LOCK_TIMEOUT: {exc}", file=sys.stderr)
         return 124
-    except RuntimeError as exc:
+    except ProbePermissionError as exc:
+        print(f"REAPER_PROBE_PERMISSION_DENIED: {exc}", file=sys.stderr)
+        return 126
+    except (PortProbeError, RuntimeError) as exc:
         print(f"REAPER_PROBE_ERROR: {exc}", file=sys.stderr)
         return 125
+
+
+def _cleanup_after_run(proc, skip_ports, baseline, spec, child_rc):
+    kill_tree(proc.pid)
+    if skip_ports:
+        return child_rc
+    try:
+        killed, surviving = reap_new(baseline, spec)
+    except PortProbeError as exc:
+        print(f"REAPER_CLEANUP_FAILED: post-run port probe failed: {exc}", file=sys.stderr)
+        return child_rc if child_rc != 0 else 125
+    if killed:
+        print(f"REAPER_PORT_CLEANUP: terminated run PIDs={killed}")
+    if surviving:
+        print(f"REAPER_CLEANUP_FAILED: surviving PIDs={surviving}", file=sys.stderr)
+        return 125
+    return child_rc
 
 
 def _execute(cmd, timeout_sec, work_dir, spec):
     skip_ports = is_none_ports(spec)
     baseline = set() if skip_ports else flatten(port_pids(spec))
-    proc = _spawn(cmd, work_dir)
-    timed_out = False
+    proc, spawn_rc = _spawn_checked(cmd, work_dir)
+    if spawn_rc or proc is None:
+        return spawn_rc
+    timed_out, code = False, 0
     try:
         code = proc.wait(timeout=timeout_sec)
     except subprocess.TimeoutExpired:
         timed_out = True
         kill_tree(proc.pid)
         print(f"REAPER_TIMEOUT: killed process tree PID={proc.pid} after {timeout_sec}s", file=sys.stderr)
-        code = 124
-    finally:
-        kill_tree(proc.pid)
-        if not skip_ports:
-            killed, surviving = reap_new(baseline, spec)
-            if killed:
-                print(f"REAPER_PORT_CLEANUP: terminated run PIDs={killed}")
-            if surviving:
-                print(f"REAPER_CLEANUP_FAILED: surviving PIDs={surviving}", file=sys.stderr)
-                return 125
-    return 124 if timed_out else code
+    return _cleanup_after_run(proc, skip_ports, baseline, spec, 124 if timed_out else code)
+
+
+def _emit_status_error(ports_spec, ports_source, as_json, prefix, err_code, exc, probe_status, rc):
+    print(f"{prefix}: {exc}", file=sys.stderr)
+    if as_json:
+        payload = {
+            "checked_ports": ports_spec, "ports_source": ports_source,
+            "probe_status": probe_status, "error_code": err_code, "error": str(exc), "listening": None,
+        }
+        print(json.dumps(payload, ensure_ascii=False))
+    return rc
 
 
 def _handle_status(ports_spec, as_json, ports_source="default"):
     try:
-        listening = {} if is_none_ports(ports_spec) else probe_ports(ports_spec)
-    except (ValueError, RuntimeError) as exc:
-        print(f"REAPER_PROBE_ERROR: {exc}", file=sys.stderr)
-        return 2
+        res = probe_ports_detailed(ports_spec)
+    except ProbePermissionError as exc:
+        return _emit_status_error(ports_spec, ports_source, as_json, "REAPER_PROBE_PERMISSION_DENIED", "PROBE_PERMISSION_DENIED", exc, "unknown", 126)
+    except (PortProbeError, RuntimeError) as exc:
+        return _emit_status_error(ports_spec, ports_source, as_json, "REAPER_PROBE_ERROR", "PROBE_ERROR", exc, "unknown", 2)
+    except ValueError as exc:
+        return _emit_status_error(ports_spec, ports_source, as_json, "REAPER_PROBE_ERROR", "INVALID_PORTS", exc, "error", 2)
+    listening = res["listening"] or {}
     if as_json:
-        payload = {"checked_ports": ports_spec, "ports_source": ports_source, "listening": {str(k): v for k, v in listening.items()}}
+        payload = {"checked_ports": ports_spec, "ports_source": ports_source, "probe_status": res["probe_status"], "listening": {str(k): v for k, v in listening.items()}}
+        if res["probe_status"] != "disabled":
+            payload["probe_method"] = res["probe_method"]
+        if res.get("probe_note"):
+            payload["probe_note"] = res["probe_note"]
         print(json.dumps(payload, ensure_ascii=False))
     else:
         print(f"REAPER_PORTS_STATUS: {listening}")
