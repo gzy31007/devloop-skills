@@ -117,10 +117,8 @@ def _check_detached_and_archive_guards(work: pathlib.Path, repo: pathlib.Path, c
     (repo / "dirty_state.txt").unlink()
     code, pf_ok = _ops("preflight", "--cwd", str(wt), "--state-root", str(repo), "--branch", "feat/v0.1-pf", cwd=wt)
     assert code == 0 and pf_ok["status"] == "PASSED" and _git(repo, "worktree", "remove", "--force", str(wt)).returncode == 0
-    from devloop_git import resolve_git_exclude
-    exc = resolve_git_exclude(other)
-    assert exc is not None
-    exc.write_text("/.loop/reviews/\n", encoding="utf-8")
+    _write(other / ".gitignore", "/.loop/reviews/\n")
+    assert _git(other, "add", ".gitignore").returncode == 0 and _git(other, "commit", "-m", "drop archive ignore").returncode == 0
     assert any("[REVIEW_PATH_UNIGNORED]" in v for v in _ops("preflight", "--cwd", str(other), cwd=other)[1]["violations"])
     _write(other / ".loop" / "archive" / "keep.txt", "x\n")
     assert _git(other, "add", "-f", ".loop/archive/keep.txt").returncode == 0 and _git(other, "commit", "-m", "track archive").returncode == 0
@@ -254,6 +252,7 @@ def _check_doc_unchanged_and_external_drift(work: pathlib.Path, repo: pathlib.Pa
     _write(ext_repo / "app.py", "x = 1\n")
     assert _git(ext_repo, "add", "app.py").returncode == 0 and _git(ext_repo, "commit", "-m", "init").returncode == 0
     b0 = _git(ext_repo, "rev-parse", "HEAD").stdout.strip()
+    _write(ext_repo / ".git" / "info" / "exclude", "/.loop/\n")
     assert _ops("init", "--cwd", str(ext_repo), "--mode", "external", cwd=ext_repo)[0] == 0
     assert _git(ext_repo, "checkout", "-b", "feat/v0.1-ext").returncode == 0
     _write(ext_repo / "app.py", "x = 2\n")

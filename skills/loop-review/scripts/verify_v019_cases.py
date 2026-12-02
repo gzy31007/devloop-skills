@@ -235,9 +235,26 @@ def _check_spawn_and_listener_survival(work: pathlib.Path) -> None:
     _check_listener_survival(work, env, dir_cmd)
 
 
+def _check_reaper_safety_guards() -> None:
+    import reap_and_run
+
+    for bad_pid in (0, -1, 1, True, False, os.getpid(), os.getppid(), 4 if os.name == "nt" else 1):
+        assert not reap_and_run._is_safe_pid(bad_pid), bad_pid
+        reap_and_run.kill_tree(bad_pid)
+    assert reap_and_run._is_safe_pid(999999)
+
+    orig = reap_and_run.port_pids
+    reap_and_run.port_pids = lambda spec="": {80: {99999}, 443: {99997}, 18750: {99998}}
+    try:
+        assert reap_and_run._reapable_port_pids("80,443,18750") == {18750: {99998}}
+    finally:
+        reap_and_run.port_pids = orig
+
+
 def check_v019_upgrades(work: pathlib.Path) -> str:
     _check_breaker_continuation_and_binding(work)
     _check_probe_parsers_and_prop(work)
     _check_posix_fallback_and_cli(work)
     _check_spawn_and_listener_survival(work)
-    return "v0.19: breaker single-turn auth, port probe fallbacks (seed=20261201), spawn & lock diagnostics verified"
+    _check_reaper_safety_guards()
+    return "v0.19: breaker single-turn auth, port probe fallbacks (seed=20261201), spawn/lock/reap guards verified"

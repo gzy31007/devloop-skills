@@ -103,53 +103,59 @@ def check_generated_paths(work: pathlib.Path) -> str:
     return "generated_paths: board.md/tracked+ignored/dir-descendant/subdir/invalid/no-git verified"
 
 
-def _check_init_e1_and_negation(work: pathlib.Path) -> pathlib.Path:
+def _git_exclude(repo: pathlib.Path) -> pathlib.Path:
+    return pathlib.Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").stdout.strip())
+
+
+def _check_init_ext_rejections(work: pathlib.Path) -> None:
+    from devloop_git import shadow_config_path
+
     non_git = work / "ext-nongit"
     non_git.mkdir(parents=True, exist_ok=True)
     code, rep = _ops("init", "--cwd", str(non_git), "--mode", "external", cwd=non_git)
-    assert code == 2, rep
-    assert not (non_git / ".loop").exists() and not (non_git / "AGENTS.md").exists()
+    assert (code, (non_git / ".loop").exists(), (non_git / "AGENTS.md").exists()) == (2, False, False), rep
 
-    e1 = work / "dup-a" / "same-name"
-    _init_git_repo(e1)
-    code, rep = _ops("init", "--cwd", str(e1), "--mode", "external", cwd=e1)
-    assert code == 0 and rep["agents_md"] == "created" and rep["exclude_verified"] is True, rep
-    assert _git(e1, "status", "--porcelain").stdout.strip() == ""
-
-    e1_b = work / "dup-b" / "same-name"
-    _init_git_repo(e1_b)
-    from devloop_git import shadow_config_path
-    assert shadow_config_path(e1) != shadow_config_path(e1_b)
+    unign = work / "ext-unignored"
+    _init_git_repo(unign)
+    code, rep = _ops("init", "--cwd", str(unign), "--mode", "external", cwd=unign)
+    assert (code, (unign / ".loop").exists(), (unign / "AGENTS.md").exists()) == (2, False, False), rep
+    assert (".loop" in _git_exclude(unign).read_text(encoding="utf-8"), shadow_config_path(unign).exists()) == (False, False)
 
     neg = work / "ext-negation"
     _init_git_repo(neg)
-    _write(neg / ".gitignore", "!AGENTS.md\n")
+    _write(_git_exclude(neg), "/.loop/\n")
+    _write(neg / ".gitignore", "!.loop/\n!.loop/**\n")
     code, rep = _ops("init", "--cwd", str(neg), "--mode", "external", cwd=neg)
-    assert code == 2, rep
-    assert not (neg / ".loop").exists() and not (neg / "AGENTS.md").exists()
-    return e1
+    assert (code, (neg / ".loop").exists(), (neg / "AGENTS.md").exists()) == (2, False, False), rep
 
 
-def _check_init_e2_and_transition(work: pathlib.Path, e1: pathlib.Path) -> None:
+def _check_init_ext_pass(work: pathlib.Path) -> None:
+    from devloop_git import shadow_config_path
+
+    e1 = work / "dup-a" / "same-name"
+    _init_git_repo(e1)
+    _write(_git_exclude(e1), "/.loop/\n")
+    code, dr = _ops("init", "--cwd", str(e1), "--mode", "external", "--dry-run", cwd=e1)
+    assert (code, dr["status"], dr["docs_index_mode"]) == (0, "DRY_RUN", "handoff-fallback"), dr
+    assert ("AGENTS.md" in dr["planned_writes"], (e1 / ".loop").exists()) == (False, False)
+    code, rep = _ops("init", "--cwd", str(e1), "--mode", "external", cwd=e1)
+    assert (code, rep["agents_md"], rep["docs_index_mode"], rep["exclude_verified"]) == (0, "skipped_external_mode", "handoff-fallback", True), rep
+    assert ((e1 / "AGENTS.md").exists(), shadow_config_path(e1).exists(), _git(e1, "status", "--porcelain").stdout.strip()) == (False, False, "")
+
+
+def _check_init_e2_tracked_agents(work: pathlib.Path) -> None:
     e2 = work / "ext-e2"
     _init_git_repo(e2)
     upstream_agents = "# Upstream Agents\nKeep verbatim.\n"
     _write(e2 / "AGENTS.md", upstream_agents)
     assert _git(e2, "add", "AGENTS.md").returncode == 0
     assert _git(e2, "commit", "-m", "track agents").returncode == 0
+    _write(_git_exclude(e2), "/.loop/\n")
     code, rep = _ops("init", "--cwd", str(e2), "--mode", "external", cwd=e2)
-    assert code == 0 and rep["agents_md"] == "skipped_tracked_upstream", rep
-    assert rep["docs_index_mode"] == "handoff-fallback", rep
+    assert code == 0 and rep["agents_md"] == "skipped_external_mode" and rep["docs_index_mode"] == "handoff-fallback", rep
     assert (e2 / "AGENTS.md").read_text(encoding="utf-8") == upstream_agents
+    assert "handoff-fallback" in (e2 / ".loop" / "handoff.md").read_text(encoding="utf-8")
     assert _git(e2, "status", "--porcelain").stdout.strip() == ""
-
-    assert _git(e1, "add", "-f", "AGENTS.md").returncode == 0
-    assert _git(e1, "commit", "-m", "upstream adopts").returncode == 0
-    before_bytes = (e1 / "AGENTS.md").read_bytes()
-    code, rep = _ops("init", "--cwd", str(e1), cwd=e1)
-    assert code == 0 and rep["agents_md"] == "skipped_tracked_upstream", rep
-    assert (e1 / "AGENTS.md").read_bytes() == before_bytes
-    assert "handoff-fallback" in (e1 / ".loop" / "handoff.md").read_text(encoding="utf-8")
 
 
 def _check_init_preflight_rejections(work: pathlib.Path, own: pathlib.Path) -> None:
@@ -188,19 +194,59 @@ def _check_ignore_dirs_merge(work: pathlib.Path) -> None:
     assert _ops("init", "--cwd", str(repo), cwd=repo)[0] == 0
     assert json.loads((repo / ".loop" / "config.json").read_text(encoding="utf-8"))["ignore_dirs"] == ex_cfg["ignore_dirs"]
 
-    from devloop_git import legacy_shadow_config_path
+    from devloop_git import legacy_shadow_config_path, shadow_config_path
     mig = work / "k1-migrate-ext"
     _init_git_repo(mig)
+    _write(_git_exclude(mig), "/.loop/\n")
     legacy = legacy_shadow_config_path(mig)
     _write(legacy, json.dumps({"ignore_dirs": [".git", "legacy-out"]}))
     try:
         assert _ops("init", "--cwd", str(mig), "--mode", "external", "--migrate-shadow", cwd=mig)[0] == 0
         m_cfg = json.loads((mig / ".loop" / "config.json").read_text(encoding="utf-8"))
         assert "legacy-out" in m_cfg["ignore_dirs"] and ".opencode" in m_cfg["ignore_dirs"], m_cfg["ignore_dirs"]
+        assert not shadow_config_path(mig).exists()
         _write(legacy, "{corrupt")
         assert _ops("init", "--cwd", str(mig), "--mode", "external", "--migrate-shadow", cwd=mig)[0] == 0
     finally:
         legacy.unlink(missing_ok=True)
+
+
+def _check_own_init(work: pathlib.Path) -> pathlib.Path:
+    own = work / "own-repo"
+    _init_git_repo(own)
+    code, dr = _ops("init", "--cwd", str(own), "--mode", "own", "--dry-run", cwd=own)
+    assert (code, dr["status"], dr["exclude_target"], "/.loop/reviews/" in dr["exclude_planned"]) == (0, "DRY_RUN", ".gitignore", True), dr
+    assert ((own / ".loop").exists(), (own / "AGENTS.md").exists(), (own / ".gitignore").exists()) == (False, False, False)
+    (own / ".gitignore").write_text("dist/", encoding="utf-8", newline="\n")
+    code, rep = _ops("init", "--cwd", str(own), "--mode", "own", cwd=own)
+    assert (code, rep["mode"], rep["agents_md"], rep["exclude_verified"], rep["exclude_target"]) == (0, "own", "created", True, ".gitignore"), rep
+    assert "/.loop/reviews/" in rep["exclude_added"]
+    assert (own / ".gitignore").read_text(encoding="utf-8") == "dist/\n/.loop/reviews/\n/.loop/archive/\n"
+    assert ".loop" not in _git_exclude(own).read_text(encoding="utf-8")
+    assert _git(own, "check-ignore", "-q", "--no-index", ".loop/reviews/_probe/r01-pass.md").returncode == 0
+    assert _git(own, "check-ignore", "-q", "--no-index", ".loop/archive/_probe/r01-pass.md").returncode == 0
+    orig_agents = (own / "AGENTS.md").read_text(encoding="utf-8")
+    _write(own / "AGENTS.md", "# Custom Header\n\n" + orig_agents + "\n# Custom Footer\n")
+    cfg = json.loads((own / ".loop" / "config.json").read_text(encoding="utf-8"))
+    cfg["max_lines"] = 250
+    _write(own / ".loop" / "config.json", json.dumps(cfg))
+    _write(own / "DECISIONS.md", (own / "DECISIONS.md").read_text(encoding="utf-8") + "\n2026-11-25 | [active] | custom |\n")
+    code, rep = _ops("init", "--cwd", str(own), cwd=own)
+    assert (code, rep["agents_md"], rep["exclude_added"]) == (0, "updated", []), rep
+    after_agents = (own / "AGENTS.md").read_text(encoding="utf-8")
+    assert (after_agents.startswith("# Custom Header\n\n"), after_agents.endswith("# Custom Footer\n"), after_agents.count("<!-- devloop:index:start -->")) == (True, True, 1)
+    assert json.loads((own / ".loop" / "config.json").read_text(encoding="utf-8"))["max_lines"] == 250
+    return own
+
+
+def _check_own_negations(work: pathlib.Path) -> None:
+    for idx, gi_body in enumerate(("!.loop/reviews/\n!.loop/reviews/**\n", "!.loop/reviews/\n")):
+        own_neg = work / f"own-negation-{idx}"
+        _init_git_repo(own_neg)
+        _write(own_neg / ".gitignore", gi_body)
+        code, rep = _ops("init", "--cwd", str(own_neg), "--mode", "own", cwd=own_neg)
+        assert code == 2 and not (own_neg / ".loop").exists() and not (own_neg / "AGENTS.md").exists(), rep
+        assert (own_neg / ".gitignore").read_text(encoding="utf-8") == gi_body
 
 
 def check_ops_init_and_resolve(work: pathlib.Path) -> str:
@@ -211,35 +257,11 @@ def check_ops_init_and_resolve(work: pathlib.Path) -> str:
     fake_kit = work / "partial-kit"
     _write(fake_kit / "loop-review" / "scripts" / "arch_gate.py", "# partial\n")
     assert not is_valid_kit(fake_kit)
-
-    own = work / "own-repo"
-    _init_git_repo(own)
-    code, rep = _ops("init", "--cwd", str(own), "--mode", "own", cwd=own)
-    assert code == 0 and rep["mode"] == "own" and rep["agents_md"] == "created", rep
-    assert rep["exclude_verified"] is True, rep
-    assert _git(own, "check-ignore", "-q", "--no-index", ".loop/reviews/_probe/r01-pass.md").returncode == 0
-    assert _git(own, "check-ignore", "-q", "--no-index", ".loop/archive/_probe/r01-pass.md").returncode == 0
-    orig_agents = (own / "AGENTS.md").read_text(encoding="utf-8")
-    _write(own / "AGENTS.md", "# Custom Header\n\n" + orig_agents + "\n# Custom Footer\n")
-    cfg = json.loads((own / ".loop" / "config.json").read_text(encoding="utf-8"))
-    cfg["max_lines"] = 250
-    _write(own / ".loop" / "config.json", json.dumps(cfg))
-    _write(own / "DECISIONS.md", (own / "DECISIONS.md").read_text(encoding="utf-8") + "\n2026-11-25 | [active] | custom |\n")
-    code, rep = _ops("init", "--cwd", str(own), cwd=own)
-    assert code == 0 and rep["agents_md"] == "updated", rep
-    after_agents = (own / "AGENTS.md").read_text(encoding="utf-8")
-    assert after_agents.startswith("# Custom Header\n\n") and after_agents.endswith("# Custom Footer\n")
-    assert after_agents.count("<!-- devloop:index:start -->") == 1
-    assert json.loads((own / ".loop" / "config.json").read_text(encoding="utf-8"))["max_lines"] == 250
-
-    own_neg = work / "own-negation"
-    _init_git_repo(own_neg)
-    _write(own_neg / ".gitignore", "!.loop/reviews/\n!.loop/reviews/**\n")
-    code, rep = _ops("init", "--cwd", str(own_neg), "--mode", "own", cwd=own_neg)
-    assert code == 2 and not (own_neg / ".loop").exists() and not (own_neg / "AGENTS.md").exists(), rep
-
+    own = _check_own_init(work)
+    _check_own_negations(work)
     _check_init_preflight_rejections(work, own)
-    e1 = _check_init_e1_and_negation(work)
-    _check_init_e2_and_transition(work, e1)
+    _check_init_ext_rejections(work)
+    _check_init_ext_pass(work)
+    _check_init_e2_tracked_agents(work)
     _check_ignore_dirs_merge(work)
-    return "devloop_ops: resolve-kit, own idempotency, ignore_dirs merge, preflight, E1/E2 verified"
+    return "devloop_ops: resolve-kit, dry-run, own .gitignore/idempotency, external zero-concealment verified"

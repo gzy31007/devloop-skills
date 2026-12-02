@@ -38,12 +38,13 @@ def _readonly_git_env() -> dict[str, str]:
     return env
 
 
-def run_git(args: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess | None:
+def run_git(args: list[str], cwd: pathlib.Path, stdin_text: str | None = None) -> subprocess.CompletedProcess | None:
     try:
         return subprocess.run(
             ["git", *args],
             cwd=str(cwd),
             env=_readonly_git_env(),
+            input=stdin_text,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -121,13 +122,6 @@ def resolve_git_root(cwd: pathlib.Path) -> tuple[str, pathlib.Path | None]:
     return ("ok", pathlib.Path(raw).resolve()) if raw else ("git_error", None)
 
 
-def resolve_git_exclude(git_root: pathlib.Path) -> pathlib.Path | None:
-    proc = run_git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], git_root)
-    if proc is None or proc.returncode != 0 or not proc.stdout.strip():
-        return None
-    return pathlib.Path(proc.stdout.strip())
-
-
 def is_tracked(git_root: pathlib.Path, repo_rel: str) -> bool | None:
     """Return True if file or any descendant under directory is tracked, None on Git failure."""
     proc = run_git(["ls-files", "--", repo_rel.rstrip("/")], git_root)
@@ -136,15 +130,24 @@ def is_tracked(git_root: pathlib.Path, repo_rel: str) -> bool | None:
     return bool(proc.stdout.strip())
 
 
-def is_ignored(git_root: pathlib.Path, repo_rel: str, is_dir: bool = False) -> bool | None:
-    """Return True if ignored by Git rules (--no-index), False if unignored, None on error."""
+def inspect_ignore(git_root: pathlib.Path, repo_rel: str, is_dir: bool = False) -> tuple[str, str]:
+    """Return ('ignored'|'negated'|'unignored'|'error', detail) via `git check-ignore -v -z`."""
     arg = repo_rel.rstrip("/") + ("/" if is_dir else "")
-    proc = run_git(["check-ignore", "-q", "--no-index", "--", arg], git_root)
-    if proc is None:
-        return None
-    if proc.returncode == 0:
-        return True
-    return False if proc.returncode == 1 else None
+    proc = run_git(["check-ignore", "-v", "-z", "--no-index", "--stdin"], git_root, stdin_text=f"{arg}\0")
+    if proc is None or proc.returncode not in (0, 1):
+        return "error", f"git check-ignore failed for {repo_rel}"
+    if proc.returncode == 1:
+        return "unignored", ""
+    parts = proc.stdout.split("\0")
+    source, lineno, pattern = (parts[0], parts[1], parts[2]) if len(parts) >= 3 else ("", "", "")
+    detail = f"{source}:{lineno}:{pattern}" if pattern else proc.stdout.strip()
+    return ("negated" if pattern.startswith("!") else "ignored"), detail
+
+
+def is_ignored(git_root: pathlib.Path, repo_rel: str, is_dir: bool = False) -> bool | None:
+    """Return True if ignored by Git rules (--no-index), False if unignored/negated, None on error."""
+    status, _ = inspect_ignore(git_root, repo_rel, is_dir=is_dir)
+    return None if status == "error" else (status == "ignored")
 
 
 def sha256_file(path: pathlib.Path) -> str:

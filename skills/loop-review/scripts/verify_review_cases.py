@@ -52,6 +52,8 @@ def _setup_repo(repo: pathlib.Path, mode: str, branch: str, version: str = "v0.1
     _write(repo / "app.py", "def run():\n    return 1\n")
     assert _git(repo, "add", "app.py").returncode == 0
     assert _git(repo, "commit", "-m", "init").returncode == 0
+    if mode == "external":
+        _write(repo / ".git" / "info" / "exclude", "/.loop/\n")
     assert _ops("init", "--cwd", str(repo), "--mode", mode, cwd=repo)[0] == 0
     if mode == "own":
         assert _git(repo, "add", ".").returncode == 0
@@ -159,12 +161,10 @@ def _check_branch_scope_and_worktree(work: pathlib.Path, repo: pathlib.Path, ori
 
 
 def _check_ignore_guards(work: pathlib.Path) -> None:
-    from devloop_git import resolve_git_exclude
     old_repo = work / "old-unignored"
     _setup_repo(old_repo, "own", "feat/v0.1-old")
-    exc = resolve_git_exclude(old_repo)
-    assert exc is not None, "missing exclude path"
-    exc.write_text("", encoding="utf-8")
+    _write(old_repo / ".gitignore", "")
+    assert _git(old_repo, "add", ".gitignore").returncode == 0 and _git(old_repo, "commit", "-m", "clear ignore").returncode == 0
     code, rep = _ops("review-record", "--cwd", str(old_repo), "--verdict", "reject", "--category", "method", cwd=old_repo, stdin_text="blocked\n")
     assert code == 1 and any("[REVIEW_PATH_UNIGNORED]" in v for v in rep["violations"]), rep
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform process-tree timer and loopback port cleaner. Stdlib only."""
+"""Timeout and cleanup wrapper for one invoked child command tree and new non-privileged local test ports (>= 1024); --status is read-only. Stdlib only."""
 
 import argparse
 import json
@@ -29,6 +29,7 @@ from devloop_ports import (
 from devloop_probe import PortProbeError, ProbePermissionError, probe_ports, probe_ports_detailed
 
 ALLOWED_ROOT_ENV = "OMB_REAPER_ALLOWED_ROOT"
+MIN_REAP_PORT = 1024
 
 
 def configure_stdio():
@@ -52,11 +53,46 @@ def port_pids(spec=DEFAULT_PORTS_SPEC):
     return {port: set(pids) for port, pids in probe_ports(spec).items()} if os.name == "nt" else {}
 
 
+def _is_safe_pid(pid):
+    if isinstance(pid, bool) or not isinstance(pid, int):
+        return False
+    min_pid = 4 if os.name == "nt" else 1
+    return pid > min_pid and pid not in (os.getpid(), os.getppid())
+
+
+def _reapable_port_pids(spec=DEFAULT_PORTS_SPEC):
+    return {port: pids for port, pids in port_pids(spec).items() if port >= MIN_REAP_PORT}
+
+
 def flatten(mapping):
     return {pid for group in mapping.values() for pid in group}
 
 
-def kill_tree(pid):
+def _kill_posix_group(pid, is_pgid=False):
+    try:
+        pgid = pid if is_pgid else os.getpgid(pid)
+    except (OSError, ProcessLookupError):
+        if _is_safe_pid(pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        return
+    if not (_is_safe_pid(pgid) and pgid != os.getpgrp()):
+        return
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+        for _ in range(5):
+            os.killpg(pgid, 0)
+            time.sleep(0.05)
+        os.killpg(pgid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        pass
+
+
+def kill_tree(pid, is_pgid=False):
+    if not _is_safe_pid(pid):
+        return
     if os.name == "nt":
         try:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)
@@ -66,24 +102,18 @@ def kill_tree(pid):
             except OSError:
                 pass
         return
-    try:
-        os.killpg(os.getpgid(pid), signal.SIGKILL)
-    except (OSError, ProcessLookupError):
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+    _kill_posix_group(pid, is_pgid=is_pgid)
 
 
 def reap_new(baseline, spec=DEFAULT_PORTS_SPEC):
     if is_none_ports(spec):
         return [], []
-    new_pids = sorted(flatten(port_pids(spec)) - baseline)
+    new_pids = sorted(pid for pid in (flatten(_reapable_port_pids(spec)) - baseline) if _is_safe_pid(pid))
     for pid in new_pids:
         kill_tree(pid)
     if new_pids:
         time.sleep(0.2)
-    return new_pids, sorted(flatten(port_pids(spec)) - baseline)
+    return new_pids, sorted(pid for pid in (flatten(_reapable_port_pids(spec)) - baseline) if _is_safe_pid(pid))
 
 
 def _spawn_checked(cmd, work_dir):
@@ -152,8 +182,11 @@ def run_with_reaper(cmd, timeout_sec, cwd, spec="", fallback_cwd=""):
         return 125
 
 
-def _cleanup_after_run(proc, skip_ports, baseline, spec, child_rc):
-    kill_tree(proc.pid)
+def _cleanup_after_run(proc, skip_ports, baseline, spec, child_rc, timed_out=False):
+    if os.name != "nt":
+        kill_tree(proc.pid, is_pgid=True)
+    elif timed_out or proc.poll() is None:
+        kill_tree(proc.pid)
     if skip_ports:
         return child_rc
     try:
@@ -171,7 +204,7 @@ def _cleanup_after_run(proc, skip_ports, baseline, spec, child_rc):
 
 def _execute(cmd, timeout_sec, work_dir, spec):
     skip_ports = is_none_ports(spec)
-    baseline = set() if skip_ports else flatten(port_pids(spec))
+    baseline = set() if skip_ports else flatten(_reapable_port_pids(spec))
     proc, spawn_rc = _spawn_checked(cmd, work_dir)
     if spawn_rc or proc is None:
         return spawn_rc
@@ -180,9 +213,9 @@ def _execute(cmd, timeout_sec, work_dir, spec):
         code = proc.wait(timeout=timeout_sec)
     except subprocess.TimeoutExpired:
         timed_out = True
-        kill_tree(proc.pid)
+        kill_tree(proc.pid, is_pgid=(os.name != "nt"))
         print(f"REAPER_TIMEOUT: killed process tree PID={proc.pid} after {timeout_sec}s", file=sys.stderr)
-    return _cleanup_after_run(proc, skip_ports, baseline, spec, 124 if timed_out else code)
+    return _cleanup_after_run(proc, skip_ports, baseline, spec, 124 if timed_out else code, timed_out=timed_out)
 
 
 def _emit_status_error(ports_spec, ports_source, as_json, prefix, err_code, exc, probe_status, rc):

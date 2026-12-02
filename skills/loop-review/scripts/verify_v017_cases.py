@@ -57,6 +57,8 @@ def _seed_repo(repo: pathlib.Path, mode: str = "own", branch: str = "feat/v0.1-s
     _git(repo, "config", "user.email", "test@users.noreply.github.com")
     _write(repo / "app.py", "def run():\n    return 1\n")
     assert (_git(repo, "add", ".").returncode, _git(repo, "commit", "-m", "init").returncode) == (0, 0)
+    if mode == "external":
+        _write(repo / ".git" / "info" / "exclude", "/.loop/\n")
     assert _ops("init", "--cwd", str(repo), "--mode", mode, cwd=repo)[0] == 0
     if mode == "own":
         assert (_git(repo, "add", ".").returncode, _git(repo, "commit", "-m", "init devloop").returncode) == (0, 0)

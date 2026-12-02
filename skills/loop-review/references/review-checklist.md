@@ -12,7 +12,7 @@
 | 接入模式 | 门禁与文档基线 |
 | --- | --- |
 | 自研（`own`） | `.loop/config.json`、根目录 `FEATURE_MAP.md` 与 `DECISIONS.md`、`arch_gate.py` |
-| 客串（`external`） | 上游原生构建、Lint、Typecheck 与测试；本地辅助配置存路径哈希隔离的影子目录，同时核查 `git status` 确认上游工作树零污染 |
+| 客串（`external`） | 上游原生构建、Lint、Typecheck 与测试；本地辅助配置存未跟踪的 `.loop/config.json`，同时核查 `git status` 确认上游工作树零污染 |
 
 ## 二、寻址键审计与凑数单测排查
 

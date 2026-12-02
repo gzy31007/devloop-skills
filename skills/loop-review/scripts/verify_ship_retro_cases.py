@@ -51,6 +51,8 @@ def _seed_repo(repo: pathlib.Path, mode: str = "own", branch: str = "feat/v0.1-a
         _write(repo / "package.json", json.dumps({"name": "upstream", "version": "9.9.9"}) + "\n")
     assert _git(repo, "add", ".").returncode == 0
     assert _git(repo, "commit", "-m", "init").returncode == 0
+    if mode == "external":
+        _write(repo / ".git" / "info" / "exclude", "/.loop/\n")
     assert _ops("init", "--cwd", str(repo), "--mode", mode, cwd=repo)[0] == 0
     if mode == "own":
         assert _git(repo, "add", ".").returncode == 0

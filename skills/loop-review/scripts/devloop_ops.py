@@ -68,7 +68,10 @@ def _cmd_resolve_kit(args: argparse.Namespace) -> int:
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
-    code, payload = run_init(pathlib.Path(args.cwd), mode=args.mode, languages=args.languages, switch_mode=args.switch_mode, migrate_shadow=args.migrate_shadow)
+    code, payload = run_init(
+        pathlib.Path(args.cwd), mode=args.mode, languages=args.languages,
+        switch_mode=args.switch_mode, migrate_shadow=args.migrate_shadow, dry_run=args.dry_run,
+    )
     _emit(payload, args.json)
     return code
 
@@ -200,6 +203,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--languages", default="auto")
     p_init.add_argument("--switch-mode", action="store_true")
     p_init.add_argument("--migrate-shadow", action="store_true")
+    p_init.add_argument("--dry-run", action="store_true")
     p_init.add_argument("--json", action="store_true")
     p_init.set_defaults(handler=_cmd_init)
 
