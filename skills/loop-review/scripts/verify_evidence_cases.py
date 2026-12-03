@@ -161,9 +161,22 @@ def _check_git_e2e(work: pathlib.Path) -> None:
     assert _ops("review-record", "--cwd", str(repo), "--verdict", "pass", cwd=repo, stdin_text="# ok\npass.\n")[0] == 0
 
 
+def _check_ownership_skill_contracts() -> None:
+    skills_root = SCRIPTS.parents[1]
+    plan = (skills_root / "loop-plan" / "SKILL.md").read_text(encoding="utf-8")
+    build = (skills_root / "loop-build" / "SKILL.md").read_text(encoding="utf-8")
+    review = (skills_root / "loop-review" / "SKILL.md").read_text(encoding="utf-8")
+    checklist = (skills_root / "loop-review" / "references" / "review-checklist.md").read_text(encoding="utf-8")
+    assert "外部覆盖参数" in plan and "传输层边界" in plan, "loop-plan ownership boundary missing"
+    assert all(k in build for k in ("归属不变量回归", "重复合法标识", "旧标识", "显式传参透传")), "loop-build ownership test rule missing"
+    assert "公开入口暴露内部标识覆盖参数" in review, "loop-review step 1 ownership anchor missing"
+    assert all(k in checklist for k in ("归属标识隔离", "不暴露外部覆盖参数", "显式传参透传")), "review-checklist ownership rule missing"
+
+
 def check_evidence_guards(work: pathlib.Path) -> str:
     _check_matrix()
     _check_notes_and_template()
     _check_property_and_redos()
     _check_git_e2e(work)
-    return "evidence: positive/negative matrix, doc notes, template, prop(seed=20261128,n=200), ReDoS & E2E verified"
+    _check_ownership_skill_contracts()
+    return "evidence: positive/negative matrix, doc notes, template, prop(seed=20261128,n=200), ReDoS, E2E & ownership contracts verified"
