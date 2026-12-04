@@ -14,6 +14,7 @@ npx skills add gzy31007/devloop-skills
 | 技能 | 职责 |
 | --- | --- |
 | `agent-docs` | 面向 Coding Agent 的文档与注释写作规范 |
+| `grilling` | 跨场景通用决策树深度追问与结构化共识摘要 |
 | `hakimi` | 只读侦察仓库现状并给出下一阶段斜杠命令 |
 | `loop-init` | 幂等初始化工作区配置、模板与索引块（自研与客串双模式） |
 | `loop-plan` | 前置调研、路线对比与文档边界收敛 |
