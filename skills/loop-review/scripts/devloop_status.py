@@ -9,6 +9,7 @@ from devloop_docs import docs_fingerprint
 from devloop_git import current_branch, head_sha, is_ancestor, is_worktree_clean, resolve_commit_sha, run_git, tags_at_head
 from devloop_markers import INDEX_START
 from devloop_preflight import load_handoff_content, resolve_review_roots, run_preflight
+from devloop_review_io import extract_adjudication
 from devloop_review_store import count_rejects, find_archived_pass_records, list_active_scope_keys, list_scope_records, make_scope_key, parse_handoff_meta, version_matches_tag
 from devloop_ship import read_retro_meta, read_ship_receipt, scan_corrupt_meta
 from devloop_stale import find_stale_archived_handoff
@@ -203,7 +204,8 @@ def _recommend_next(initialized: bool, corrupt: list[str], records: list[dict], 
         nxt, reason, stale = _recommend_for_pending(roots, latest, counts, cur_head, clean)
         return _route(nxt, reason, pass_stale=stale)
     if _pass_is_fresh(roots, latest, cur_head):
-        return _route("/loop-ship", f"latest round r{latest['round']:02d} passed; ready for /loop-ship")
+        via = " via manual adjudication" if latest.get("adjudicated") is True else ""
+        return _route("/loop-ship", f"latest round r{latest['round']:02d} passed{via}; ready for /loop-ship")
     if counts["circuit_breaker_triggered"]:
         return _route("manual_decision", "circuit breaker triggered after 3+ rejections; pass record is stale", pass_stale=True)
     return _route("/loop-review", "code or docs changed since latest pass record", pass_stale=True)
@@ -256,6 +258,7 @@ def _status_for_git_repo(roots: dict, state_root: str, docs_root: str, version: 
         "initialized": _is_initialized(roots), "head_sha": cur_head, "current_branch": cwd_br, "worktree_clean": bool(clean),
         "version": eff_ver, "branch": eff_br, "scope_key": scope_key, "scope_dir": str(reviews_root / scope_key) if scope_key else "",
         "active_records": records, "latest_record": latest, "latest_verdict": latest["verdict"] if latest else "none",
+        "latest_adjudicated": bool(latest and latest.get("adjudicated") is True), "adjudication": extract_adjudication(latest),
         "latest_reviewed_sha": latest["reviewed_sha"] if latest else "", "preflight_checked": pf_checked, "preflight_passed": pf_passed,
         "preflight_violations": pf_violations, "corrupt_records": corrupt, "pending_archive_scopes": pending, **route, **counts,
     }
@@ -271,7 +274,7 @@ def run_review_status(cwd: pathlib.Path, state_root: str = "", docs_root: str = 
         return 0, {
             "status": "PASSED", "is_git": False, "initialized": False, "released_tag": "", "archived_scope": "",
             "shipped_scope": "", "ship_kind": "", "handoff_stale": False, "stale_archived_scope": "",
-            "preflight_checked": False, "preflight_passed": False, "preflight_violations": [],
+            "preflight_checked": False, "preflight_passed": False, "preflight_violations": [], "latest_adjudicated": False, "adjudication": None,
             "recommended_next": "/loop-init", "recommended_reason": root_errs[0], "pending_archive_scopes": [], "active_records": [],
         }
     return _status_for_git_repo(roots, state_root, docs_root, version, branch)

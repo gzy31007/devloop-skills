@@ -13,6 +13,7 @@ SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from devloop_adjudicate import run_review_adjudicate
 from devloop_archive import run_review_archive
 from devloop_docs import docs_fingerprint
 from devloop_gate import run_release_gate
@@ -110,6 +111,20 @@ def _cmd_review_record(args: argparse.Namespace) -> int:
     return code
 
 
+def _cmd_review_adjudicate(args: argparse.Namespace) -> int:
+    code, payload = run_review_adjudicate(
+        pathlib.Path(args.cwd), reviewed_sha=args.reviewed_sha, reason=args.reason,
+        accepted_items=args.accepted_items, reused_round=args.reused_round, adjudicator=args.adjudicator,
+        summary=args.summary, state_root=args.state_root, docs_root=args.docs_root, mode=args.mode,
+        version=args.version, branch=args.branch, baseline=args.baseline,
+        dec_status=args.decisions_status, dec_summary=args.decisions_summary,
+        feat_status=args.feature_map_status, feat_summary=args.feature_map_summary,
+        base_dec_sha=args.baseline_decisions_sha, base_feat_sha=args.baseline_feature_map_sha,
+    )
+    _emit(payload, args.json)
+    return code
+
+
 def _cmd_review_status(args: argparse.Namespace) -> int:
     code, payload = run_review_status(
         pathlib.Path(args.cwd), state_root=args.state_root, docs_root=args.docs_root,
@@ -163,8 +178,9 @@ def _add_review_parsers(sub) -> None:
     p_pf.add_argument("--json", action="store_true")
     p_pf.set_defaults(handler=_cmd_preflight)
 
+    doc_args = ("--state-root", "--docs-root", "--version", "--branch", "--baseline", "--reviewed-sha", "--summary", "--decisions-status", "--decisions-summary", "--feature-map-status", "--feature-map-summary", "--baseline-decisions-sha", "--baseline-feature-map-sha")
     p_rec = sub.add_parser("review-record", help="Append immutable review verdict record under .loop/reviews/.")
-    _add_str_args(p_rec, ("--state-root", "--docs-root", "--version", "--branch", "--baseline", "--reviewed-sha", "--breaker-continue-sha", "--summary", "--body-file", "--body", "--decisions-status", "--decisions-summary", "--feature-map-status", "--feature-map-summary", "--baseline-decisions-sha", "--baseline-feature-map-sha"))
+    _add_str_args(p_rec, doc_args + ("--breaker-continue-sha", "--body-file", "--body"))
     p_rec.add_argument("--cwd", default=".")
     p_rec.add_argument("--mode", default="", choices=["", "own", "external"])
     p_rec.add_argument("--verdict", required=True, choices=["reject", "pending", "pass"])
@@ -172,6 +188,16 @@ def _add_review_parsers(sub) -> None:
     p_rec.add_argument("--reviewer", default="loop-review")
     p_rec.add_argument("--json", action="store_true")
     p_rec.set_defaults(handler=_cmd_review_record)
+
+    p_adj = sub.add_parser("review-adjudicate", help="Record post-circuit-breaker manual adjudication pass.")
+    _add_str_args(p_adj, doc_args + ("--reused-round",))
+    p_adj.add_argument("--cwd", default=".")
+    p_adj.add_argument("--mode", default="", choices=["", "own", "external"])
+    p_adj.add_argument("--reason", required=True)
+    p_adj.add_argument("--accepted-items", action="append", required=True)
+    p_adj.add_argument("--adjudicator", default="manual-adjudication")
+    p_adj.add_argument("--json", action="store_true")
+    p_adj.set_defaults(handler=_cmd_review_adjudicate)
 
     p_st = sub.add_parser("review-status", help="Read active review state and routing advice.")
     _add_str_args(p_st, ("--state-root", "--docs-root", "--version", "--branch"))

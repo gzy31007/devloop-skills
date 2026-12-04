@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from devloop_git import current_branch, head_sha, is_ancestor, resolve_commit_sha, sha256_file
 from devloop_preflight import resolve_review_roots
-from devloop_review_io import acquire_review_lock, atomic_write_json, verify_review_paths_ignored
+from devloop_review_io import acquire_review_lock, atomic_write_json, attach_adjudication, extract_adjudication, verify_review_paths_ignored
 from devloop_review_store import list_active_scope_keys, list_scope_records, make_scope_key, normalize_version, parse_handoff_meta, version_matches_tag
 from devloop_ship import check_same_repo_and_clean, meta_binding_equal, read_retro_meta, read_ship_receipt, retro_meta_path, ship_receipt_path
 
@@ -91,7 +91,7 @@ def _make_retro_meta(
     }
     if sampling_note:
         meta["sampling_note"] = sampling_note
-    return meta
+    return attach_adjudication(meta, latest) if reason == "shipped" else meta
 
 
 def _authorize_pr_handoff(cwd: pathlib.Path, scope_key: str, latest: dict, cur_head: str, tag: str, retro_head: str, now: str, sampling_note: str = "") -> tuple[dict | None, list[str]]:
@@ -123,6 +123,8 @@ def _authorize_with_ship(cwd: pathlib.Path, reviews_root: pathlib.Path, scope_ke
         return None, [f"[REVIEW_NOT_PASSED] latest record {latest['filename']} has verdict={latest['verdict']}"]
     if (latest["version"], latest["branch"], latest["reviewed_sha"]) != (ship["version"], ship["branch"], ship["reviewed_sha"]):
         return None, ["[ARCHIVE_META_CONFLICT] active pass record differs from .ship.json"]
+    if bool(ship.get("adjudicated")) != (latest.get("adjudicated") is True) or ship.get("adjudication") != extract_adjudication(latest):
+        return None, ["[ARCHIVE_META_CONFLICT] .ship.json adjudication metadata differs from active pass record"]
     note = ship.get("sampling_note", "")
     if ship["kind"] == "pr_handoff":
         return _authorize_pr_handoff(cwd, scope_key, latest, cur_head, tag, retro_head, now, note)
@@ -200,8 +202,8 @@ def _check_residual_ship_note(reviews_root: pathlib.Path, scope_key: str, rmeta:
     ship, s_err = read_ship_receipt(reviews_root, scope_key)
     if s_err or ship is None:
         return s_err or "[SHIP_RECEIPT_CORRUPT] unreadable residual ship receipt"
-    if ship.get("sampling_note", "") != rmeta.get("sampling_note", ""):
-        return "[ARCHIVE_META_CONFLICT] .ship.json sampling_note differs from .retro.json"
+    if ship.get("sampling_note", "") != rmeta.get("sampling_note", "") or ship.get("adjudicated") != rmeta.get("adjudicated") or ship.get("adjudication") != rmeta.get("adjudication"):
+        return "[ARCHIVE_META_CONFLICT] .ship.json metadata differs from .retro.json"
     return ""
 
 
@@ -211,6 +213,8 @@ def _validate_existing_retro(
 ) -> str:
     if (rmeta["version"], rmeta["branch"], rmeta["reviewed_sha"]) != (latest["version"], latest["branch"], latest["reviewed_sha"]):
         return "[ARCHIVE_META_CONFLICT] .retro.json disagrees with archived records"
+    if rmeta["close_reason"] == "shipped" and (bool(rmeta.get("adjudicated")) != (latest.get("adjudicated") is True) or rmeta.get("adjudication") != extract_adjudication(latest)):
+        return "[ARCHIVE_META_CONFLICT] .retro.json adjudication metadata disagrees with archived pass record"
     if tag.strip() and tag.strip() != rmeta["tag"]:
         return "[ARCHIVE_META_CONFLICT] --tag conflicts with existing .retro.json"
     if close_reason and close_reason != rmeta["close_reason"]:

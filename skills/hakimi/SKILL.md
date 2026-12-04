@@ -30,10 +30,10 @@ description: 哈基米猫娘助手。只读侦察仓库现状（devloop_ops.py r
 | `handoff_stale == true` | `/loop-plan`（`stale_archived_scope` 仅作只读诊断，`released_tag` 与 `archived_scope` 保持为空；历史缺 `.retro.json` 归档依赖本地 tag 祖先链） |
 | `preflight_checked == true` 且 `preflight_passed == false` | `/loop-build`（逐条列出 `preflight_violations` 修复项，零裁决落盘） |
 | `recommended_next == "/loop-build"`（计划就绪未交接，或 `reject_count < 3` 待返工） | `/loop-build` |
-| `recommended_next == "manual_decision"`（`circuit_breaker_triggered == true`） | 核对 `worktree_clean`、`pass_stale` 与 `head_sha`；提示触发熔断待老板裁决并附 `.loop/reviews/<scope-key>/` 原件路径，工作树洁净且候选就绪时说明可发 `/loop-review 继续审查当前候选` 单轮续审 |
+| `recommended_next == "manual_decision"`（`circuit_breaker_triggered == true`） | 核对 `worktree_clean`、`pass_stale` 与 `head_sha`；提示触发熔断待老板裁决并附 `.loop/reviews/<scope-key>/` 原件路径，说明可选 `/loop-review 继续审查当前候选` 单轮续审，或由老板明确给出理由与接受项后执行 `review-adjudicate` 人工放行 |
 | `recommended_next == "manual_browser_verify"` | 提示按 `rNN-pending.md` 完成人工浏览器补验后重新审查 |
 | `recommended_next == "/loop-review"` 且 `preflight_passed == true` | `/loop-review` |
-| `recommended_next == "/loop-ship"`（`latest_verdict == "pass"` 且 `pass_stale == false`） | `/loop-ship` |
+| `recommended_next == "/loop-ship"`（`latest_verdict == "pass"` 且 `pass_stale == false`） | `/loop-ship`（若 `latest_adjudicated == true` 注明本版为人工裁决放行） |
 | `recommended_next == "/loop-retro"`（`shipped_scope` 或 `released_tag` 非空待复盘收尾） | `/loop-retro`（注明 `ship_kind` 为 `release_tag` 或 `pr_handoff`） |
 | `pending_archive_scopes` 非空 | 提示存在未收尾的历史作用域，建议检查是否需执行 `/loop-ship` 或 `/loop-retro` |
 

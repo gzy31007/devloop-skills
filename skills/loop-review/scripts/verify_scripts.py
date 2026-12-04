@@ -16,6 +16,7 @@ from verify_ship_retro_cases import check_ship_and_retro_flows
 from verify_v017_cases import check_v017_upgrades
 from verify_evidence_cases import check_evidence_guards
 from verify_v019_cases import check_v019_upgrades
+from verify_v022_cases import check_v022_adjudication
 
 SKILLS = SCRIPTS.parents[1]
 ARCH_GATE = SCRIPTS / "arch_gate.py"
@@ -255,7 +256,7 @@ def main():
         ("reaper", lambda: check_reaper(work)), ("ops_init_resolve", lambda: check_ops_init_and_resolve(work)),
         ("ops_preflight_status", lambda: check_preflight_and_status(work)), ("ops_review_handoff", lambda: check_review_handoff_and_archive(work)),
         ("ops_review_release", lambda: check_ops_review_and_release_gate(work)), ("ops_ship_retro", lambda: check_ship_and_retro_flows(work)),
-        ("v017_upgrades", lambda: check_v017_upgrades(work)), ("ops_evidence", lambda: check_evidence_guards(work)), ("v019_upgrades", lambda: check_v019_upgrades(work)),
+        ("v017_upgrades", lambda: check_v017_upgrades(work)), ("ops_evidence", lambda: check_evidence_guards(work)), ("v019_upgrades", lambda: check_v019_upgrades(work)), ("v022_adjudication", lambda: check_v022_adjudication(work)),
         ("publish_devloop", lambda: check_publish_devloop_unit(work)), ("skills", check_skills), ("self_arch_gate", check_self_arch_gate),
     ]
     failures = 0

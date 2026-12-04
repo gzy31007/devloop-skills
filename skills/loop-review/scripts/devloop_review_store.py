@@ -10,7 +10,7 @@ import re
 
 from devloop_docs import split_md_row
 from devloop_evidence import PLACEHOLDER_TEXTS, is_valid_evidence
-from devloop_review_io import normalize_body
+from devloop_review_io import normalize_body, validate_adjudication_meta
 
 META_PREFIX = "<!-- devloop:review-meta "
 META_SUFFIX = " -->"
@@ -176,7 +176,8 @@ def _validate_meta_fields(meta: object, exp_round: int, exp_verdict: str, name: 
             return f"[REVIEW_RECORD_CORRUPT] {name}: missing pass attestation {p_miss}"
     if not _breaker_auth_ok(meta):
         return f"[REVIEW_RECORD_CORRUPT] {name}: invalid breaker_authorized_sha"
-    return ""
+    adj_err = validate_adjudication_meta(meta, exp_verdict, exp_round)
+    return f"{adj_err} ({name})" if adj_err else ""
 
 
 def parse_review_file(path: pathlib.Path) -> tuple[dict | None, str]:

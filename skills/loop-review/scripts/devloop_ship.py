@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from devloop_docs import docs_fingerprint, verify_doc_attestation
 from devloop_git import current_branch, head_sha, is_ancestor, is_tracked, is_worktree_clean, repo_prefix, resolve_commit_sha, run_git, same_git_repo
 from devloop_preflight import resolve_review_roots
-from devloop_review_io import acquire_review_lock, atomic_write_json, normalize_sampling_note, optional_note_ok, verify_review_paths_ignored
+from devloop_review_io import acquire_review_lock, adjudication_audit_ok, atomic_write_json, attach_adjudication, normalize_sampling_note, optional_note_ok, verify_review_paths_ignored
 from devloop_review_store import list_active_scope_keys, list_scope_records, make_scope_key, normalize_version, parse_handoff_meta, version_matches_tag
 
 DEFAULT_ALLOW_DIFF = frozenset({".loop/handoff.md"})
@@ -97,6 +97,8 @@ def _load_checked_meta(path: pathlib.Path, code: str, scope_key: str, required_k
         return None, f"[{code}] {path.name}: missing or mismatched fields"
     if not optional_note_ok(data):
         return None, f"[{code}] {path.name}: invalid sampling_note"
+    if not adjudication_audit_ok(data, allow_adjudicated=(data.get("close_reason") != "abandoned")):
+        return None, f"[{code}] {path.name}: invalid adjudication audit metadata"
     return data, ""
 
 
@@ -205,7 +207,7 @@ def _build_own_receipt(roots: dict, scope_key: str, latest: dict, cur_head: str,
     if tag_sha:
         errs += check_reviewed_diff_between(roots["cwd_git"], latest["reviewed_sha"], tag_sha)
     receipt = {"mode": "own", "kind": "release_tag", "scope_key": scope_key, "version": latest["version"], "branch": latest["branch"], "reviewed_sha": latest["reviewed_sha"], "tag": eff_tag, "tag_sha": tag_sha, "release_sha": cur_head, "target_branch": eff_target, "push_status": push_status.strip() or "local_only", "shipped_at": now}
-    return _with_note(receipt, sampling_note), errs
+    return attach_adjudication(_with_note(receipt, sampling_note), latest), errs
 
 
 def _build_ship_receipt(roots: dict, scope_key: str, latest: dict, tag: str, target_branch: str, push_status: str, sampling_note: str = "") -> tuple[dict | None, list[str]]:
@@ -217,7 +219,7 @@ def _build_ship_receipt(roots: dict, scope_key: str, latest: dict, tag: str, tar
         errs = ["[TAG_FORBIDDEN_EXTERNAL] --tag is not allowed in external mode"] if tag.strip() else []
         errs += check_reviewed_diff_between(roots["cwd_git"], latest["reviewed_sha"], cur_head)
         receipt = {"mode": "external", "kind": "pr_handoff", "scope_key": scope_key, "version": latest["version"], "branch": latest["branch"], "reviewed_sha": latest["reviewed_sha"], "shipped_at": now}
-        return _with_note(receipt, sampling_note), errs
+        return attach_adjudication(_with_note(receipt, sampling_note), latest), errs
     return _build_own_receipt(roots, scope_key, latest, cur_head, tag, target_branch, push_status, now, sampling_note)
 
 

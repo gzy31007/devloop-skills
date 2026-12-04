@@ -97,7 +97,7 @@ def _build_record_meta(
     return meta
 
 
-def _verify_lock_drift(roots: dict, pf: dict) -> list[str]:
+def verify_lock_drift(roots: dict, pf: dict) -> list[str]:
     errs: list[str] = []
     cand_sha = pf["candidate_sha"]
     if head_sha(roots["cwd"]) != cand_sha:
@@ -131,7 +131,7 @@ def _write_locked_record(
     eff_sum = derive_summary(summary, norm_body)
     scope_dir = roots["state"] / ".loop" / "reviews" / scope_key
     with acquire_review_lock(roots["state"]):
-        drift_errs = _verify_lock_drift(roots, pf)
+        drift_errs = verify_lock_drift(roots, pf)
         if drift_errs:
             return 1, {"status": "FAILED", "violations": drift_errs}
         records, rec_errs = list_scope_records(scope_dir)
@@ -228,19 +228,19 @@ def _validate_pass_meta(roots: dict, latest: dict, tag: str, eff_br: str, review
 def verify_review_pass_for_gate(
     cwd: pathlib.Path, state_root_arg: str = "", mode: str = "", tag: str = "",
     version: str = "", branch: str = "", reviewed_sha: str = "", docs_root_arg: str = "",
-) -> tuple[str, list[str]]:
+) -> tuple[dict | None, list[str]]:
     roots, root_errs = resolve_review_roots(cwd, state_root_arg, docs_root_arg, mode)
     if root_errs or roots is None:
-        return "", root_errs
+        return None, root_errs
     scope_key, eff_br, scope_err = _resolve_gate_scope(roots, tag, version, branch)
     if scope_err:
-        return "", [scope_err]
+        return None, [scope_err]
     records, errs = list_scope_records(roots["state"] / ".loop" / "reviews" / scope_key)
     if errs:
-        return "", errs
+        return None, errs
     if not records:
-        return "", [f"[REVIEW_RECORD_MISSING] no review records under .loop/reviews/{scope_key}"]
+        return None, [f"[REVIEW_RECORD_MISSING] no review records under .loop/reviews/{scope_key}"]
     latest = records[-1]
     if latest["verdict"] != "pass":
-        return "", [f"[REVIEW_NOT_PASSED] latest record {latest['filename']} has verdict={latest['verdict']}"]
-    return latest["reviewed_sha"], _validate_pass_meta(roots, latest, tag, eff_br, reviewed_sha)
+        return None, [f"[REVIEW_NOT_PASSED] latest record {latest['filename']} has verdict={latest['verdict']}"]
+    return latest, _validate_pass_meta(roots, latest, tag, eff_br, reviewed_sha)

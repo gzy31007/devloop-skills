@@ -3,19 +3,110 @@
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
-import json
-import os
-import pathlib
-import re
-import sys
-import tempfile
-import time
+import contextlib, hashlib, json, os, pathlib, re, sys, tempfile, time
 
 from devloop_git import is_ignored, is_tracked, repo_prefix, resolve_git_root
 
 MAX_SAMPLING_NOTE_LEN = 500
+MAX_ADJUDICATION_REASON_LEN = 500
+ADJUDICATION_KEYS = ("adjudicated", "adjudicator", "adjudication_reason", "accepted_items", "reused_round")
+ACCEPTED_ITEM_RE = re.compile(r"^r(\d+):(P1-\d+|#\d+)$", re.IGNORECASE)
+FULL_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$")
+
+
+def normalize_adjudication_reason(raw: str) -> tuple[str, str]:
+    cleaned = re.sub(r"\s+", " ", (raw or "").strip())
+    if not cleaned:
+        return "", "[ADJUDICATION_REASON_REQUIRED] --reason is required for manual adjudication"
+    if len(cleaned) > MAX_ADJUDICATION_REASON_LEN:
+        return "", f"[ADJUDICATION_REASON_TOO_LONG] --reason exceeds {MAX_ADJUDICATION_REASON_LEN} characters"
+    return cleaned, ""
+
+
+def normalize_accepted_items(raw_items: list[str] | str) -> tuple[list[str], str]:
+    parts = [raw_items] if isinstance(raw_items, str) else list(raw_items or [])
+    tokens = [tok.strip() for part in parts for tok in str(part).split(",") if tok.strip()]
+    if not tokens:
+        return [], "[ACCEPTED_ITEMS_REQUIRED] --accepted-items is required (e.g. r03:P1-1)"
+    out: list[str] = []
+    for tok in tokens:
+        match = ACCEPTED_ITEM_RE.fullmatch(tok)
+        if not match or int(match.group(1)) < 1:
+            return [], f"[ACCEPTED_ITEM_INVALID] invalid accepted item {tok!r}; expected rNN:P1-N or rNN:#N"
+        norm = f"r{int(match.group(1)):02d}:{match.group(2).upper()}"
+        if norm not in out:
+            out.append(norm)
+    return out, ""
+
+
+def _valid_items_list(items: object) -> bool:
+    if not isinstance(items, list) or not items:
+        return False
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, str) or not ACCEPTED_ITEM_RE.fullmatch(item) or item in seen:
+            return False
+        seen.add(item)
+    return True
+
+
+def validate_adjudication_meta(meta: dict, exp_verdict: str, exp_round: int) -> str:
+    if not any(k in meta for k in ADJUDICATION_KEYS):
+        return ""
+    if exp_verdict != "pass":
+        return "[REVIEW_RECORD_CORRUPT] adjudication fields only permitted on pass records"
+    adj = meta.get("adjudicated")
+    if type(adj) is not bool:
+        return "[REVIEW_RECORD_CORRUPT] adjudicated must be boolean"
+    if not adj:
+        extra = [k for k in ADJUDICATION_KEYS[1:] if k in meta]
+        return f"[REVIEW_RECORD_CORRUPT] stray adjudication keys when adjudicated=false: {extra}" if extra else ""
+    return _validate_adjudicated_true(meta, exp_round)
+
+
+def _validate_adjudicated_true(meta: dict, exp_round: int) -> str:
+    adjudicator, reason, reused = meta.get("adjudicator"), meta.get("adjudication_reason"), meta.get("reused_round")
+    auth = meta.get("breaker_authorized_sha")
+    checks = (
+        (isinstance(adjudicator, str) and bool(adjudicator.strip()), "[REVIEW_RECORD_CORRUPT] missing adjudicator"),
+        (isinstance(reason, str) and bool(reason.strip()) and len(reason) <= MAX_ADJUDICATION_REASON_LEN, "[REVIEW_RECORD_CORRUPT] invalid adjudication_reason"),
+        (_valid_items_list(meta.get("accepted_items")), "[REVIEW_RECORD_CORRUPT] invalid accepted_items"),
+        (type(reused) is int and 1 <= reused < exp_round, "[REVIEW_RECORD_CORRUPT] invalid reused_round"),
+        (auth == meta.get("reviewed_sha") and bool(FULL_SHA_PATTERN.fullmatch(str(auth or ""))), "[REVIEW_RECORD_CORRUPT] adjudicated pass requires matching breaker_authorized_sha"),
+    )
+    for ok, msg in checks:
+        if not ok:
+            return msg
+    return ""
+
+
+def extract_adjudication(record: dict | None) -> dict | None:
+    if not isinstance(record, dict) or record.get("adjudicated") is not True:
+        return None
+    return {"adjudicator": record["adjudicator"], "reason": record["adjudication_reason"],
+            "accepted_items": list(record["accepted_items"]), "reused_round": record["reused_round"], "round": record["round"]}
+
+
+def attach_adjudication(payload: dict, record: dict | None) -> dict:
+    adj = extract_adjudication(record)
+    if adj is not None:
+        payload["adjudicated"], payload["adjudication"] = True, adj
+    return payload
+
+
+def adjudication_audit_ok(data: dict, allow_adjudicated: bool = True) -> bool:
+    if "adjudicated" not in data and "adjudication" not in data:
+        return True
+    if not allow_adjudicated or data.get("adjudicated") is not True or not isinstance(data.get("adjudication"), dict):
+        return False
+    adj = data["adjudication"]
+    return all((
+        isinstance(adj.get("adjudicator"), str) and bool(adj["adjudicator"].strip()),
+        isinstance(adj.get("reason"), str) and bool(adj["reason"].strip()) and len(adj["reason"]) <= MAX_ADJUDICATION_REASON_LEN,
+        _valid_items_list(adj.get("accepted_items")),
+        type(adj.get("reused_round")) is int and adj["reused_round"] >= 1,
+        type(adj.get("round")) is int and adj["round"] > adj["reused_round"],
+    ))
 
 
 def normalize_sampling_note(raw: str) -> tuple[str, str]:

@@ -10,6 +10,7 @@ import re
 from devloop_git import current_branch, is_ancestor, resolve_commit_sha, run_git
 from devloop_ports import is_none_ports, resolve_ports
 from devloop_preflight import resolve_review_roots
+from devloop_review_io import attach_adjudication
 from devloop_review_store import list_scope_records, normalize_version, parse_handoff_meta, version_matches_tag
 from devloop_reviews import verify_review_pass_for_gate
 from devloop_ship import (
@@ -66,21 +67,24 @@ def _run_pre_merge(
         norm = item.strip().replace("\\", "/")
         if norm and norm not in DEFAULT_ALLOW_DIFF:
             violations.append(f"[ALLOW_DIFF_FORBIDDEN] {item}: only .loop/handoff.md is permitted in release diff whitelist")
-    eff_sha, review_errs = verify_review_pass_for_gate(
+    latest_pass, review_errs = verify_review_pass_for_gate(
         cwd, state_root, mode, tag, version, branch, reviewed_sha, docs_root,
     )
+    eff_sha = latest_pass["reviewed_sha"] if latest_pass else ""
     violations += review_errs
     if eff_sha:
         violations += check_reviewed_diff_between(roots["cwd_git"], eff_sha, "HEAD", DEFAULT_ALLOW_DIFF)
     elif not review_errs:
         violations.append("[REVIEW_SHA_MISSING] reviewed_sha required from active pass record")
-    return {
+    report = {
         "status": "FAILED" if violations else "PASSED",
         "phase": "pre-merge",
         "mode": mode,
         "reviewed_sha": eff_sha,
+        "adjudicated": bool(latest_pass and latest_pass.get("adjudicated") is True),
         "violations": violations,
     }
+    return attach_adjudication(report, latest_pass)
 
 
 def _check_tag_target(git_root: pathlib.Path, tag: str) -> tuple[str, list[str]]:
