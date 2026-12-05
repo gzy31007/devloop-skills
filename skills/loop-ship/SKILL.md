@@ -23,12 +23,12 @@ description: 审查放行后输出精简三块人工抽检摘要，按自研与�
 
 ## 二、双模式发版流水线
 
-`own` 模式中 `.loop/handoff.md` 为审查后差异唯一白名单，清单版本与 `DECISIONS.md`、`FEATURE_MAP.md` 随候选提交锁定；最终 `release_sha` 记录在可选的用户指定仓外日志 `telemetry_log`（未配置时不写仓外文件）。
+`own` 模式中 `.loop/handoff.md` 为审查后差异唯一白名单，清单版本与 `DECISIONS.md`、`FEATURE_MAP.md` 随候选提交锁定；最终 `release_sha` 记录在可选的用户指定仓外日志 `telemetry_log`（未配置时不写仓外文件）。执行 `pre-merge` 前，先清理当前候选工作区及显式 `--state-root` 下可确认归属的 `.tmp` 临时产物。
 
 | 模式 | 固定执行顺序 | 关键门禁与失败处理 |
 | --- | --- | --- |
 | `own`（自研合主干打标） | 复核 `.loop/handoff.md` -> `pre-merge` -> 切目标分支（默认 `main`）优先 `git merge --ff-only` -> `git tag -a vX.Y -m "release vX.Y"` -> `post-tag --reviewed-sha <sha>` -> 只读核验端口空闲（`reap_and_run.py --status`）-> 按明确授权推送（默认仅本地）-> `ship-record --mode own` | 仅当主干无分歧时才允许 `--no-ff`；主干已分歧则立即停手并退回 `/loop-build` 同步主干后重新审查；存在活跃端口监听时回报清单并停手，零终止外部进程；`post-tag` 或获授推送失败时从失败步骤续跑后再写 `.ship.json` |
-| `external`（客串 PR 交接） | 删除当前仓库 `.tmp/` 并只读核验端口空闲 -> 跑省略 `--tag` 的 `pre-merge` -> 输出面向 PR 的合并摘要 -> `ship-record --mode external` | 保持上游 `main`、标签与 `.loop/` 跟踪树零修改；跨工作区时按需传入 `--state-root` 与 `--docs-root` |
+| `external`（客串 PR 交接） | 只读核验端口空闲 -> 跑省略 `--tag` 的 `pre-merge` -> 输出面向 PR 的合并摘要 -> `ship-record --mode external` | 保持上游 `main`、标签与 `.loop/` 跟踪树零修改；跨工作区时按需传入 `--state-root` 与 `--docs-root` |
 
 `reap_and_run.py --status --json` 按 `CLI --ports > .loop/config.json['ports'] > 18700-18799` 解析端口并支持 `none`，返回 `probe_status`（`ok` / `fallback` / `disabled` / `unknown`），跨 worktree 传入 `--state-root <主工作区>` 或显式 `--ports <区间>`。
 
@@ -53,4 +53,4 @@ python <loop-review-dir>/scripts/devloop_ops.py ship-record --cwd . --mode exter
 
 ## 三、清理与交接下步
 
-删除当前仓库 `.tmp/` 与本轮新建的临时测试 worktree，确认 `reap_and_run.py --status --cwd . --json`（跨 worktree 加 `--state-root <主工作区>`）返回 `exit 0`、`probe_status != "unknown"`、`listening` 为空且 `git status --porcelain` 为空。保留 `.loop/reviews/<scope-key>/` 与 `.loop/reviews/<scope-key>.ship.json` 活跃不归档，提示用户执行 `/loop-retro` 完成工作环境复盘与归档收尾。
+清理本轮新建的临时测试 worktree，确认 `reap_and_run.py --status --cwd . --json`（跨 worktree 加 `--state-root <主工作区>`）返回 `exit 0`、`probe_status != "unknown"`、`listening` 为空且 `git status --porcelain` 为空。保留 `.loop/reviews/<scope-key>/` 与 `.loop/reviews/<scope-key>.ship.json` 活跃不归档，提示用户执行 `/loop-retro` 完成工作环境复盘与归档收尾。

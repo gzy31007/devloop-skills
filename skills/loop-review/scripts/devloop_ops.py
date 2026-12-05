@@ -19,7 +19,7 @@ from devloop_docs import docs_fingerprint
 from devloop_gate import run_release_gate
 from devloop_git import configure_stdio, is_valid_kit
 from devloop_init import run_init
-from devloop_preflight import run_preflight
+from devloop_preflight import check_tmp_residuals, evaluate_preflight
 from devloop_reviews import run_review_record
 from devloop_ship import run_ship_record
 from devloop_status import run_review_status
@@ -87,10 +87,11 @@ def _cmd_docs_fingerprint(args: argparse.Namespace) -> int:
 
 
 def _cmd_preflight(args: argparse.Namespace) -> int:
-    code, payload = run_preflight(
+    code, payload, roots, _ = evaluate_preflight(
         pathlib.Path(args.cwd), state_root=args.state_root, docs_root=args.docs_root,
         mode=args.mode, version=args.version, branch=args.branch, baseline=args.baseline, reviewed_sha=args.reviewed_sha,
     )
+    payload["warnings"] = check_tmp_residuals(roots) if roots is not None else []
     _emit(payload, args.json)
     return code
 

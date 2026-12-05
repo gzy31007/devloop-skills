@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from devloop_docs import docs_fingerprint, verify_doc_attestation
 from devloop_git import current_branch, head_sha, is_ancestor, is_tracked, is_worktree_clean, repo_prefix, resolve_commit_sha, run_git, same_git_repo
-from devloop_preflight import resolve_review_roots
+from devloop_preflight import check_tmp_residuals, resolve_review_roots
 from devloop_review_io import acquire_review_lock, adjudication_audit_ok, atomic_write_json, attach_adjudication, normalize_sampling_note, optional_note_ok, verify_review_paths_ignored
 from devloop_review_store import list_active_scope_keys, list_scope_records, make_scope_key, normalize_version, parse_handoff_meta, version_matches_tag
 
@@ -60,11 +60,7 @@ def check_external_leaks_and_tmp(roots: dict) -> list[str]:
             s_pref = repo_prefix(roots["state"], roots["state_git"])
             if is_tracked(roots["state_git"], f"{s_pref}.loop"):
                 errors.append("[EXTERNAL_LEAK] state_root .loop/ is tracked in external mode")
-    if (roots["cwd"] / ".tmp").exists():
-        errors.append("[TMP_RESIDUAL] .tmp directory present at repository root")
-    if roots["state"] != roots["cwd"] and (roots["state"] / ".tmp").exists():
-        errors.append("[TMP_RESIDUAL] .tmp directory present at state root")
-    return errors
+    return errors + check_tmp_residuals(roots)
 
 
 def check_reviewed_diff_between(git_root: pathlib.Path, reviewed_sha: str, target_ref: str = "HEAD", allow_diff: frozenset[str] = DEFAULT_ALLOW_DIFF) -> list[str]:

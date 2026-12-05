@@ -16,9 +16,7 @@ from devloop_review_store import FULL_SHA_RE, HEX_SHA_PREFIX_RE, make_scope_key,
 BRANCH_BAD_CHARS = set("`()（）[]<>\"'*?:\\")
 
 
-def resolve_review_roots(
-    cwd: pathlib.Path, state_root_arg: str = "", docs_root_arg: str = "", mode: str = "",
-) -> tuple[dict | None, list[str]]:
+def resolve_review_roots(cwd: pathlib.Path, state_root_arg: str = "", docs_root_arg: str = "", mode: str = "") -> tuple[dict | None, list[str]]:
     eff_cwd = cwd.expanduser().resolve()
     st_c, cwd_git = resolve_git_root(eff_cwd)
     if st_c != "ok" or cwd_git is None:
@@ -28,13 +26,21 @@ def resolve_review_roots(
     if st_s != "ok" or state_git is None:
         return None, [f"[NOT_GIT] state-root must be inside a git repository ({st_s})"]
     eff_mode = resolve_mode(eff_cwd, mode, state_root=eff_state)
-    default_docs = eff_state if eff_mode == "external" else eff_cwd
-    eff_docs = pathlib.Path(docs_root_arg).expanduser().resolve() if docs_root_arg else default_docs
-    return {
-        "cwd": eff_cwd, "cwd_git": cwd_git,
-        "state": eff_state, "state_git": state_git,
-        "mode": eff_mode, "docs": eff_docs,
-    }, []
+    eff_docs = pathlib.Path(docs_root_arg).expanduser().resolve() if docs_root_arg else (eff_state if eff_mode == "external" else eff_cwd)
+    return {"cwd": eff_cwd, "cwd_git": cwd_git, "state": eff_state, "state_git": state_git, "mode": eff_mode, "docs": eff_docs}, []
+
+
+def check_tmp_residuals(roots: dict) -> list[str]:
+    errors, seen = [], set()
+    for label, root in (("repository root", roots["cwd"]), ("state root", roots["state"])):
+        resolved = root.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        tmp_path = resolved / ".tmp"
+        if tmp_path.exists() or tmp_path.is_symlink():
+            errors.append(f"[TMP_RESIDUAL] .tmp path present at {label}: {tmp_path}")
+    return errors
 
 
 def _check_reviewed_sha(cwd: pathlib.Path, cur_head: str, reviewed_sha: str) -> list[str]:
