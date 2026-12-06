@@ -46,7 +46,7 @@ python <loop-review-dir>/scripts/arch_gate.py --json .
 | 自研（`own`） | 代码、文档、清单版本与 `.loop/handoff.md` 一并提交至当前源分支 | `git status --porcelain` 为空 |
 | 客串（`external`） | 仅提交上游候选代码与获准变更，保持上游 `.loop/` 零跟踪 | `git status --porcelain` 为空且 `.loop/` 仅本地忽略 |
 
-提交后运行只读预检，全绿再通知审查；预检失败就地补齐后重新提交并重跑：
+提交后运行只读预检，全绿再通知审查；预检失败就地补齐后重新提交并重跑。JSON 字段约定：`review-status --json` 用 `head_sha` 表示当前提交（非 Git 目录 `is_git` 为 `false` 且省略该字段）；`preflight --json` 以 `candidate_sha` 为主字段并同步返回 `head_sha`（空仓 `HEAD_MISSING` 时两者均为空串，工作区解析失败退出 `2` 时省略）：
 
 ```bash
 python <loop-review-dir>/scripts/devloop_ops.py preflight --cwd . --json

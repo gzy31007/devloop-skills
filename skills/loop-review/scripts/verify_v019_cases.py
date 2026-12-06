@@ -180,14 +180,32 @@ def _check_posix_fallback_and_cli(work: pathlib.Path) -> None:
             pass
 
     hook = work / "pypath_hook"
-    _write(hook / "sitecustomize.py", "import devloop_probe\ndef _deny(*a, **kw):\n    raise devloop_probe.ProbePermissionError('Operation not permitted')\ndevloop_probe.probe_ports_detailed = _deny\ndevloop_probe.probe_ports = _deny\n")
+    _write(hook / "sitecustomize.py", "import devloop_probe\n_orig_d = devloop_probe.probe_ports_detailed\ndef _deny(spec, *a, **kw):\n    if str(spec).strip().lower() == 'none':\n        return _orig_d(spec, *a, **kw)\n    raise devloop_probe.ProbePermissionError('Operation not permitted')\ndevloop_probe.probe_ports_detailed = _deny\ndevloop_probe.probe_ports = _deny\n")
     env = {**os.environ, "PYTHONPATH": f"{hook}{os.pathsep}{SCRIPTS}"}
+    _check_reaper_perm_and_sha_edges(work, env)
+
+
+def _check_reaper_perm_and_sha_edges(work: pathlib.Path, env: dict[str, str]) -> None:
     r_j = _run([sys.executable, str(REAPER), "--status", "--ports", "18750-18755", "--json"], work, env=env)
     pj = json.loads(r_j.stdout)
-    assert (r_j.returncode, pj["probe_status"], pj["error_code"], pj["listening"]) == (126, "unknown", "PROBE_PERMISSION_DENIED", None), (r_j.returncode, r_j.stdout, r_j.stderr)
-    assert "REAPER_PROBE_PERMISSION_DENIED:" in r_j.stderr and "Traceback" not in r_j.stderr
+    exp_pj = {"checked_ports": "18750-18755", "ports_source": "cli", "probe_status": "unknown", "error_code": "PROBE_PERMISSION_DENIED", "error": "Operation not permitted", "listening": None}
+    assert (r_j.returncode, pj) == (126, exp_pj), (r_j.returncode, r_j.stdout, r_j.stderr)
+    assert all(t in r_j.stderr for t in ("REAPER_PROBE_PERMISSION_DENIED:", "--ports none", "socket-permitted")) and "Traceback" not in r_j.stderr
     r_t = _run([sys.executable, str(REAPER), "--status", "--ports", "18750-18755"], work, env=env)
-    assert r_t.returncode == 126 and r_t.stdout == "" and "REAPER_PROBE_PERMISSION_DENIED:" in r_t.stderr
+    assert (r_t.returncode, r_t.stdout) == (126, "") and "REAPER_PROBE_PERMISSION_DENIED:" in r_t.stderr and "--ports none" in r_t.stderr
+    r_run = _run([sys.executable, str(REAPER), "--cwd", str(work), "--ports", "18750-18755", "--", sys.executable, "-c", "print('RUN_OK')"], work, env=env)
+    assert (r_run.returncode, r_run.stdout) == (126, ""), (r_run.returncode, r_run.stdout, r_run.stderr)
+    assert all(t in r_run.stderr for t in ("REAPER_PROBE_PERMISSION_DENIED:", "--ports none", "socket-permitted")) and "Traceback" not in r_run.stderr
+    r_none = _run([sys.executable, str(REAPER), "--cwd", str(work), "--ports", "none", "--", sys.executable, "-c", "print('RUN_OK')"], work, env=env)
+    assert (r_none.returncode, r_none.stdout.strip()) == (0, "RUN_OK"), (r_none.returncode, r_none.stdout, r_none.stderr)
+    r_st_none = _run([sys.executable, str(REAPER), "--status", "--ports", "none", "--json"], work, env=env)
+    assert (r_st_none.returncode, json.loads(r_st_none.stdout)["probe_status"]) == (0, "disabled"), (r_st_none.returncode, r_st_none.stdout)
+    nongit = work / "nongit_sha_check"
+    nongit.mkdir(parents=True, exist_ok=True)
+    c_ng_pf, r_ng_pf = _ops("preflight", "--cwd", str(nongit), cwd=nongit)
+    c_ng_st, r_ng_st = _ops("review-status", "--cwd", str(nongit), cwd=nongit)
+    assert (c_ng_pf, "candidate_sha" in r_ng_pf, "head_sha" in r_ng_pf) == (2, False, False), r_ng_pf
+    assert (c_ng_st, r_ng_st["is_git"], "head_sha" in r_ng_st) == (0, False, False), r_ng_st
     c_g, r_g = _ops("release-gate", "--cwd", str(work / "v019-brk"), "--phase", "pre-merge", "--ports", "18750", cwd=work, env=env)
     assert c_g == 1 and any("[PORT_PROBE_PERMISSION_DENIED]" in v for v in r_g["violations"]), r_g
 

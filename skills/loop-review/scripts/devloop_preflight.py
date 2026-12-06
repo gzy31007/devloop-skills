@@ -225,7 +225,7 @@ def _preflight_payload(
     diff_files: list[dict] | None = None, ho_sha: str = "",
 ) -> dict:
     return {
-        "status": "FAILED" if errors else "PASSED", "mode": mode, "candidate_sha": cur_head,
+        "status": "FAILED" if errors else "PASSED", "mode": mode, "candidate_sha": cur_head, "head_sha": cur_head,
         "baseline_sha": base_sha, "version": eff_ver, "branch": eff_br, "scope_key": scope_key,
         "diff_files": diff_files or [], "doc_fingerprints": fp, "handoff_sha256": ho_sha, "violations": errors,
     }

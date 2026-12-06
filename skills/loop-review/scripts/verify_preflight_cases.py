@@ -64,10 +64,12 @@ def _check_empty_and_first_pass(work: pathlib.Path) -> tuple[pathlib.Path, str, 
     assert _git(empty, "init", "-b", "main").returncode == 0 and _ops("init", "--cwd", str(empty), "--mode", "own", cwd=empty)[0] == 0
     code, pf = _ops("preflight", "--cwd", str(empty), cwd=empty)
     assert code == 1 and any("[HEAD_MISSING]" in v for v in pf["violations"]), pf
+    assert (pf["candidate_sha"], pf["head_sha"]) == ("", ""), pf
     repo = work / "pf-main"
     base_sha, cand_sha = _seed_repo(repo)
     code, pf = _ops("preflight", "--cwd", str(repo), cwd=repo)
     assert code == 0 and pf["status"] == "PASSED" and pf["candidate_sha"] == cand_sha and pf["baseline_sha"] == base_sha, pf
+    assert (pf["head_sha"], _ops("review-status", "--cwd", str(repo), cwd=repo)[1]["head_sha"]) == (cand_sha, cand_sha), pf
     assert pf["scope_key"] and pf["handoff_sha256"] and pf["doc_fingerprints"]["decisions_sha256"], pf
     assert any(d.get("status", "").startswith("R") and d.get("old_path") == "old_mod.py" and d.get("path") == "new_mod.py" for d in pf["diff_files"]), pf
     return repo, base_sha, cand_sha

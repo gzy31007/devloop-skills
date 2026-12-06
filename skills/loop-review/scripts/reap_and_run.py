@@ -30,6 +30,7 @@ from devloop_probe import PortProbeError, ProbePermissionError, probe_ports, pro
 
 ALLOWED_ROOT_ENV = "OMB_REAPER_ALLOWED_ROOT"
 MIN_REAP_PORT = 1024
+PROBE_PERM_HINT = "Hint: pass --ports none before -- for pure local unit/CLI tests; rerun with socket-permitted privileges for local-port or browser suites."
 
 
 def configure_stdio():
@@ -175,7 +176,7 @@ def run_with_reaper(cmd, timeout_sec, cwd, spec="", fallback_cwd=""):
         print(f"REAPER_LOCK_TIMEOUT: {exc}", file=sys.stderr)
         return 124
     except ProbePermissionError as exc:
-        print(f"REAPER_PROBE_PERMISSION_DENIED: {exc}", file=sys.stderr)
+        print(f"REAPER_PROBE_PERMISSION_DENIED: {exc}\n{PROBE_PERM_HINT}", file=sys.stderr)
         return 126
     except (PortProbeError, RuntimeError) as exc:
         print(f"REAPER_PROBE_ERROR: {exc}", file=sys.stderr)
@@ -219,7 +220,8 @@ def _execute(cmd, timeout_sec, work_dir, spec):
 
 
 def _emit_status_error(ports_spec, ports_source, as_json, prefix, err_code, exc, probe_status, rc):
-    print(f"{prefix}: {exc}", file=sys.stderr)
+    msg = f"{prefix}: {exc}\n{PROBE_PERM_HINT}" if err_code == "PROBE_PERMISSION_DENIED" else f"{prefix}: {exc}"
+    print(msg, file=sys.stderr)
     if as_json:
         payload = {
             "checked_ports": ports_spec, "ports_source": ports_source,
