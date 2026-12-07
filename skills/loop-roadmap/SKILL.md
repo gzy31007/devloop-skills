@@ -5,7 +5,7 @@ description: 项目长期路线图讨论、现状对账与受控单文件维护�
 
 # loop-roadmap · 项目长期路线图维护
 
-位于 6 阶段主链（`loop-init -> loop-plan -> loop-build -> loop-review -> loop-ship -> loop-retro`）之外的可选技能，按需由用户主动调用，专门用于讨论、对账与维护项目长期路线图。
+位于 6 阶段主链（`loop-init -> loop-plan -> loop-build -> loop-review -> loop-ship -> loop-retro`）之外的可选技能，按需由用户主动调用，专门用于讨论、对账与维护项目长期路线图。脚本优先从已加载的 `loop-review` 技能目录拼接 `scripts/<脚本名>`，CI 与夹具优先读取 `DEVLOOP_KIT`。
 
 ## 一、模式判定与目标路径
 
@@ -43,7 +43,7 @@ description: 项目长期路线图讨论、现状对账与受控单文件维护�
 最终落盘前必须依次通过全部只读守卫；任意一项未通过或命令执行失败时，一律仅输出完整变更预览、保持零写盘，并提示用户在干净主干或目标工作区复核分支、`HEAD` 与目标文件状态后再落盘。
 
 ```bash
-python skills/loop-review/scripts/devloop_ops.py review-status --cwd . --json
+python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --json
 git status --porcelain
 git ls-files -- .loop/ROADMAP.md
 git check-ignore -q -- .loop/ROADMAP.md
