@@ -23,11 +23,11 @@ description: 审查放行后输出精简三块人工抽检摘要，按自研与�
 
 ## 二、双模式发版流水线
 
-`own` 模式中 `.loop/handoff.md` 为审查后差异唯一白名单，清单版本与 `DECISIONS.md`、`FEATURE_MAP.md` 随候选提交锁定；最终 `release_sha` 记录在可选的用户指定仓外日志 `telemetry_log`（未配置时不写仓外文件）。执行 `pre-merge` 前，先清理当前候选工作区及显式 `--state-root` 下可确认归属的 `.tmp` 临时产物。
+`own` 模式中 `.loop/handoff.md` 为审查后差异唯一白名单，清单版本与 `DECISIONS.md`、`FEATURE_MAP.md` 随候选提交锁定；最终 `release_sha` 记录在可选的用户指定仓外日志 `telemetry_log`（未配置时不写仓外文件）。`pre-merge` 与 `ship-record` 仅通过只读 `warnings` 报告 `.tmp` 路径存在，归属未定的 `.tmp` 目录与缓存原样保留、零自动删除，汇报路径交由用户处置。
 
 | 模式 | 固定执行顺序 | 关键门禁与失败处理 |
 | --- | --- | --- |
-| `own`（自研合主干打标） | 复核 `.loop/handoff.md` -> `pre-merge` -> 切目标分支（默认 `main`）优先 `git merge --ff-only` -> `git tag -a vX.Y -m "release vX.Y"` -> `post-tag --reviewed-sha <sha>` -> 只读核验端口空闲（`reap_and_run.py --status`）-> 按明确授权推送（默认仅本地）-> `ship-record --mode own` | 仅当主干无分歧时才允许 `--no-ff`；主干已分歧则立即停手并退回 `/loop-build` 同步主干后重新审查；存在活跃端口监听时回报清单并停手，零终止外部进程；`post-tag` 或获授推送失败时从失败步骤续跑后再写 `.ship.json` |
+| `own`（自研合主干打标） | 复核 `.loop/handoff.md` -> `pre-merge` -> 切目标分支（默认 `main`，带 `--no-overwrite-ignore`）优先 `git merge --no-overwrite-ignore --ff-only` -> `git tag -a vX.Y -m "release vX.Y"` -> `post-tag --reviewed-sha <sha>` -> 只读核验端口空闲（`reap_and_run.py --status`）-> 按明确授权推送（默认仅本地）-> `ship-record --mode own` | 仅当主干无分歧时才允许 `--no-overwrite-ignore --no-ff`；切分支或合并遇忽略文件冲突即停在打标前并汇报冲突路径；主干分歧退回 `/loop-build` 同步主干后重新审查；存在活跃端口监听时回报清单并停手，零终止外部进程；`post-tag` 或获授推送失败时从失败步骤续跑后再写 `.ship.json` |
 | `external`（客串 PR 交接） | 只读核验端口空闲 -> 跑省略 `--tag` 的 `pre-merge` -> 输出面向 PR 的合并摘要 -> `ship-record --mode external` | 保持上游 `main`、标签与 `.loop/` 跟踪树零修改；跨工作区时按需传入 `--state-root` 与 `--docs-root` |
 
 `reap_and_run.py --status --json` 按 `CLI --ports > .loop/config.json['ports'] > 18700-18799` 解析端口并支持 `none`，返回 `probe_status`（`ok` / `fallback` / `disabled` / `unknown`），跨 worktree 传入 `--state-root <主工作区>` 或显式 `--ports <区间>`。
@@ -37,7 +37,7 @@ description: 审查放行后输出精简三块人工抽检摘要，按自研与�
 ```bash
 # 1. 自研模式：pre-merge -> ff-only 合主干 -> 打标签 -> post-tag -> 只读核验端口空闲 -> ship-record（默认仅本地）
 python <loop-review-dir>/scripts/devloop_ops.py release-gate --cwd . --phase pre-merge --tag vX.Y --json
-git checkout main && git merge --ff-only <feature-branch>
+git checkout --no-overwrite-ignore main && git merge --no-overwrite-ignore --ff-only <feature-branch>
 git tag -a vX.Y -m "release vX.Y"
 python <loop-review-dir>/scripts/devloop_ops.py release-gate --cwd . --phase post-tag --tag vX.Y --branch main --reviewed-sha <reviewed_sha> --json
 python <loop-review-dir>/scripts/reap_and_run.py --status --cwd . --json
@@ -51,6 +51,8 @@ python <loop-review-dir>/scripts/devloop_ops.py ship-record --cwd . --mode exter
 
 `telemetry_log` 标准 `released` JSONL 字段：`{"event":"released","tag":"vX.Y","reviewed_sha":"...","release_sha":"...","mode":"own"}`。
 
-## 三、清理与交接下步
+## 三、终态核验与交接下步
 
-清理本轮新建的临时测试 worktree，确认 `reap_and_run.py --status --cwd . --json`（跨 worktree 加 `--state-root <主工作区>`）返回 `exit 0`、`probe_status != "unknown"`、`listening` 为空且 `git status --porcelain` 为空。保留 `.loop/reviews/<scope-key>/` 与 `.loop/reviews/<scope-key>.ship.json` 活跃不归档，提示用户执行 `/loop-retro` 完成工作环境复盘与归档收尾。
+确认 `reap_and_run.py --status --cwd . --json`（跨 worktree 加 `--state-root <主工作区>`）返回 `exit 0`、`probe_status != "unknown"`、`listening` 为空且 `git status --porcelain` 为空。保留 `.loop/reviews/<scope-key>/` 与 `.loop/reviews/<scope-key>.ship.json` 活跃不归档，提示用户执行 `/loop-retro` 完成工作环境复盘与归档收尾。
+
+发版收尾默认对全部 worktree 保持只读，并在交接摘要中列出临时 worktree 路径与 `.tmp` 告警路径。仅在终态核验完成后且用户针对具体路径明确授权时，复核该 worktree 确属本轮创建且工作树干净，再执行无 `--force` 的 `git worktree remove <path>`。

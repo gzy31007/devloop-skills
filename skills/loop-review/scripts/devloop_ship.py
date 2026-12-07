@@ -50,7 +50,7 @@ def check_same_repo_and_clean(roots: dict) -> list[str]:
     return errors
 
 
-def check_external_leaks_and_tmp(roots: dict) -> list[str]:
+def check_external_leaks(roots: dict) -> list[str]:
     errors: list[str] = []
     if roots["mode"] == "external":
         c_pref = repo_prefix(roots["cwd"], roots["cwd_git"])
@@ -60,7 +60,7 @@ def check_external_leaks_and_tmp(roots: dict) -> list[str]:
             s_pref = repo_prefix(roots["state"], roots["state_git"])
             if is_tracked(roots["state_git"], f"{s_pref}.loop"):
                 errors.append("[EXTERNAL_LEAK] state_root .loop/ is tracked in external mode")
-    return errors + check_tmp_residuals(roots)
+    return errors
 
 
 def check_reviewed_diff_between(git_root: pathlib.Path, reviewed_sha: str, target_ref: str = "HEAD", allow_diff: frozenset[str] = DEFAULT_ALLOW_DIFF) -> list[str]:
@@ -248,23 +248,25 @@ def _commit_ship_receipt(reviews_root: pathlib.Path, scope_key: str, receipt: di
 def run_ship_record(cwd: pathlib.Path, state_root: str = "", docs_root: str = "", mode: str = "", version: str = "", branch: str = "", reviewed_sha: str = "", tag: str = "", target_branch: str = "main", push_status: str = "local_only", sampling_note: str = "") -> tuple[int, dict]:
     roots, root_errs = resolve_review_roots(cwd, state_root, docs_root, mode)
     if root_errs or roots is None:
-        return 2, {"status": "FAILED", "violations": root_errs}
+        return 2, {"status": "FAILED", "violations": root_errs, "warnings": []}
+    warnings = check_tmp_residuals(roots)
     clean_note, note_err = normalize_sampling_note(sampling_note)
     if note_err:
-        return 1, {"status": "FAILED", "violations": [note_err]}
+        return 1, {"status": "FAILED", "violations": [note_err], "warnings": warnings}
     reviews_root = roots["state"] / ".loop" / "reviews"
     with acquire_review_lock(roots["state"]):
         _, ign_errs = verify_review_paths_ignored(roots["state"], (".loop/reviews", ".loop/archive"))
-        errs = check_same_repo_and_clean(roots) + ign_errs + check_external_leaks_and_tmp(roots)
+        errs = check_same_repo_and_clean(roots) + ign_errs + check_external_leaks(roots)
         ho_meta = parse_handoff_meta(roots["state"] / ".loop" / "handoff.md")
         eff_ver, ver_err = _resolve_ship_version(ho_meta.get("version", ""), version, tag)
         if ver_err:
-            return 1, {"status": "FAILED", "violations": errs + [ver_err]}
+            return 1, {"status": "FAILED", "violations": errs + [ver_err], "warnings": warnings}
         scope_key, scope_err = locate_active_scope(reviews_root, eff_ver, branch, ho_meta.get("branch", ""), current_branch(roots["cwd"]))
         if scope_err:
-            return 1, {"status": "FAILED", "violations": errs + [scope_err]}
+            return 1, {"status": "FAILED", "violations": errs + [scope_err], "warnings": warnings}
         latest, pass_errs = _validate_pass_for_ship(roots, scope_key, reviewed_sha)
         receipt, rec_errs = _build_ship_receipt(roots, scope_key, latest, tag, target_branch, push_status, clean_note) if latest else (None, [])
         if errs + pass_errs + rec_errs or receipt is None:
-            return 1, {"status": "FAILED", "violations": errs + pass_errs + rec_errs}
-        return _commit_ship_receipt(reviews_root, scope_key, receipt)
+            return 1, {"status": "FAILED", "violations": errs + pass_errs + rec_errs, "warnings": warnings}
+        code, payload = _commit_ship_receipt(reviews_root, scope_key, receipt)
+        return code, {**payload, "warnings": warnings}

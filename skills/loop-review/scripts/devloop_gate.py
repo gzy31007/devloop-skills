@@ -9,13 +9,13 @@ import re
 
 from devloop_git import current_branch, is_ancestor, resolve_commit_sha, run_git
 from devloop_ports import is_none_ports, resolve_ports
-from devloop_preflight import resolve_review_roots
+from devloop_preflight import check_tmp_residuals, resolve_review_roots
 from devloop_review_io import attach_adjudication
 from devloop_review_store import list_scope_records, normalize_version, parse_handoff_meta, version_matches_tag
 from devloop_reviews import verify_review_pass_for_gate
 from devloop_ship import (
     DEFAULT_ALLOW_DIFF,
-    check_external_leaks_and_tmp,
+    check_external_leaks,
     check_reviewed_diff_between,
     check_same_repo_and_clean,
     locate_active_scope,
@@ -61,7 +61,8 @@ def _run_pre_merge(
     state_root: str, docs_root: str, ports: str, extra_allow: list[str],
 ) -> dict:
     cwd, mode = roots["cwd"], roots["mode"]
-    violations = check_same_repo_and_clean(roots) + check_external_leaks_and_tmp(roots) + _check_ports(roots, ports)
+    violations = check_same_repo_and_clean(roots) + check_external_leaks(roots) + _check_ports(roots, ports)
+    warnings = check_tmp_residuals(roots)
     violations += _check_manifest_versions(cwd, tag)
     for item in extra_allow:
         norm = item.strip().replace("\\", "/")
@@ -83,6 +84,7 @@ def _run_pre_merge(
         "reviewed_sha": eff_sha,
         "adjudicated": bool(latest_pass and latest_pass.get("adjudicated") is True),
         "violations": violations,
+        "warnings": warnings,
     }
     return attach_adjudication(report, latest_pass)
 
@@ -160,10 +162,10 @@ def run_release_gate(
     ports: str = "", allow_diff: list[str] | None = None,
 ) -> tuple[int, dict]:
     if phase not in ("pre-merge", "post-tag"):
-        return 2, {"status": "FAILED", "phase": phase, "violations": [f"[INVALID_PHASE] {phase}"]}
+        return 2, {"status": "FAILED", "phase": phase, "violations": [f"[INVALID_PHASE] {phase}"], "warnings": []}
     roots, root_errs = resolve_review_roots(cwd, state_root, docs_root, mode)
     if root_errs or roots is None:
-        return 2, {"status": "FAILED", "phase": phase, "violations": root_errs}
+        return 2, {"status": "FAILED", "phase": phase, "violations": root_errs, "warnings": []}
     if phase == "pre-merge":
         report = _run_pre_merge(
             roots, tag, version, branch, reviewed_sha, state_root, docs_root, ports, allow_diff or [],

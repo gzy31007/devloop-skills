@@ -6,10 +6,7 @@ from __future__ import annotations
 import pathlib
 
 from devloop_docs import build_doc_attestation, bytes_sha256, docs_fingerprint, resolve_mode
-from devloop_git import (
-    current_branch, git_diff_name_status, git_show_bytes, head_sha, is_ancestor,
-    is_tracked, is_worktree_clean, repo_prefix, resolve_commit_sha, resolve_git_root, same_git_repo,
-)
+from devloop_git import current_branch, git_diff_name_status, git_show_bytes, head_sha, is_ancestor, is_tracked, is_worktree_clean, repo_prefix, resolve_commit_sha, resolve_git_root, same_git_repo
 from devloop_review_io import decode_text_bytes, verify_review_paths_ignored
 from devloop_review_store import FULL_SHA_RE, HEX_SHA_PREFIX_RE, make_scope_key, normalize_version, parse_handoff_meta_text
 
@@ -31,16 +28,20 @@ def resolve_review_roots(cwd: pathlib.Path, state_root_arg: str = "", docs_root_
 
 
 def check_tmp_residuals(roots: dict) -> list[str]:
-    errors, seen = [], set()
+    warnings, seen = [], set()
     for label, root in (("repository root", roots["cwd"]), ("state root", roots["state"])):
         resolved = root.resolve()
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        tmp_path = resolved / ".tmp"
-        if tmp_path.exists() or tmp_path.is_symlink():
-            errors.append(f"[TMP_RESIDUAL] .tmp path present at {label}: {tmp_path}")
-    return errors
+        if resolved not in seen:
+            seen.add(resolved)
+            tmp_path = resolved / ".tmp"
+            try:
+                tmp_path.lstat()
+                warnings.append(f"[TMP_RESIDUAL] .tmp path present at {label}: {tmp_path}")
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            except OSError as exc:
+                warnings.append(f"[TMP_RESIDUAL] .tmp path unreadable at {label}: {tmp_path} ({exc})")
+    return warnings
 
 
 def _check_reviewed_sha(cwd: pathlib.Path, cur_head: str, reviewed_sha: str) -> list[str]:

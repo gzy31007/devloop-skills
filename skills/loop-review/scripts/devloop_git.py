@@ -188,7 +188,7 @@ def is_ancestor(cwd: pathlib.Path, ancestor: str, descendant: str = "HEAD") -> b
 
 
 def is_worktree_clean(git_root: pathlib.Path) -> tuple[bool | None, str]:
-    proc = run_git(["status", "--porcelain"], git_root)
+    proc = run_git(["status", "--porcelain", "--untracked-files=normal"], git_root)
     if proc is None or proc.returncode != 0:
         return None, ""
     text = proc.stdout.strip()
