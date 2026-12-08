@@ -15,7 +15,9 @@ description: Breaker 独立盲审：第 0 步先跑只读 preflight 与熔断检
 | --- | --- |
 | 干净新会话（主路径，推荐跨模型/跨工具） | 在当前会话直接按只读方式审查并调 `review-record` 落盘 |
 | 刚参与本轮编码且支持只读子代理或跨 Agent 协作工具（兜底） | 仅向受托方传入客观材料执行只读审查，受托方回传证据与裁决文本，外层会话统一调 `review-record` 落盘 |
-| 刚参与本轮编码且无只读委托能力 | 停手并提示用户新开干净对话输入 `/loop-review` |
+| 刚参与本轮编码且无只读委托能力 | 停手并提示用户新开干净对话触发审查（Codex CLI 须用 `$loop-review`，其余常见宿主用 `/loop-review`） |
+
+跨工具委派提示：Codex CLI 须用 `$loop-*` 前缀（如 `$loop-build` / `$loop-review`），其余常见宿主用 `/loop-*`。
 
 盲审仅传入客观材料：`.loop/handoff.md`、`git diff <基线>..<候选>`、对应模式的 `FEATURE_MAP.md` 与 `DECISIONS.md`（若仓库存在可选 `CODING_STANDARDS.md` 或 `.loop/CODING_STANDARDS.md`，一并传入同候选快照；隔离 worktree 审查时通过 `--state-root` 与 `--docs-root` 关联主工作区）、`.loop/config.json`、本技能与 `references/review-checklist.md`。
 
@@ -70,8 +72,8 @@ description: Breaker 独立盲审：第 0 步先跑只读 preflight 与熔断检
 | 维持 P1 交人工裁决 | 缩减已有承诺、支持路径静默丢数据、基线不明或复现证据矛盾 |
 
 ```bash
-# 第 0 步读取路由与只读预检（跨 worktree 补 --state-root <主工作区> --docs-root <文档根> --branch <分支>；指定提交补 --reviewed-sha <SHA>）
-python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --json
+# 第 0 步读取路由（可用 --summary）与完整只读预检（保留默认全量 diff_files 与文档指纹；跨 worktree 补 --state-root/--docs-root/--branch）
+python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --summary --json
 python <loop-review-dir>/scripts/devloop_ops.py preflight --cwd . --json
 
 # 汇总后绑定第 0 步 candidate_sha 单次落盘（reject / pending / pass；熔断续审仅在当轮明确授权时附 --breaker-continue-sha <candidate_sha>）
@@ -110,5 +112,5 @@ python <loop-review-dir>/scripts/devloop_ops.py review-adjudicate --cwd . --revi
 | `reap_and_run.py` / `devloop_ports.py` / `devloop_probe.py` | 仅托管单个显式启动子命令的超时退出与同次运行新增非特权本地测试端口（`>= 1024`）回收，跳过运行前监听、系统 PID 与自身/父进程；`--status` 纯只读 |
 | `devloop_ops.py` | 统一 CLI：`resolve-kit`、`init`、`docs-fingerprint`、`preflight`、`review-record`、`review-adjudicate`、`review-status`、`ship-record`、`review-archive`、`release-gate` |
 | `devloop_git.py` / `devloop_markers.py` / `devloop_docs.py` / `devloop_init.py` / `devloop_gate.py` / `devloop_ship.py` | Git 只读校验与差异清单、标记块、文档指纹、工作区初始化（支持 `--dry-run`；`own` 写可见 `.gitignore`，`external` 只读核验本地忽略且零触碰 `.git/` 或 `$HOME`）、两阶段发版门禁、发版凭据与共同校验 |
-| `devloop_preflight.py` / `devloop_stale.py` / `devloop_status.py` / `devloop_evidence.py` / `devloop_review_io.py` / `devloop_review_store.py` / `devloop_reviews.py` / `devloop_adjudicate.py` / `devloop_archive.py` | 只读预检、滞留归档交接检测、路由状态、证据与摘要校验、作用域存储、并发锁、不可覆盖裁决落盘、熔断后人工裁决放行、抗崩溃整目录归档 |
-| `verify_scripts.py` / `verify_ops_cases.py` / `verify_preflight_cases.py` / `verify_review_cases.py` / `verify_gate_cases.py` / `verify_ship_retro_cases.py` / `verify_v017_cases.py` / `verify_evidence_cases.py` / `verify_v019_cases.py` / `verify_v022_cases.py` | 隔离自测套件，验证预检、证据与文档校验、双向交接、熔断续审与人工裁决放行、端口探测诊断、发版复盘、门禁、禁语规则与自身架构门禁 |
+| `devloop_preflight.py` / `devloop_stale.py` / `devloop_status.py` / `devloop_summary.py` / `devloop_evidence.py` / `devloop_review_io.py` / `devloop_review_store.py` / `devloop_reviews.py` / `devloop_adjudicate.py` / `devloop_archive.py` | 只读预检、滞留归档交接检测、路由状态、精简摘要转换、证据与摘要校验、作用域存储、并发锁、不可覆盖裁决落盘、熔断后人工裁决放行、抗崩溃整目录归档 |
+| `verify_scripts.py` / `verify_ops_cases.py` / `verify_preflight_cases.py` / `verify_review_cases.py` / `verify_gate_cases.py` / `verify_ship_retro_cases.py` / `verify_v017_cases.py` / `verify_evidence_cases.py` / `verify_v019_cases.py` / `verify_v022_cases.py` / `verify_tmp_cases.py` / `verify_v028_cases.py` | 隔离自测套件，验证预检、精简摘要、端口锁作用域、证据与文档校验、双向交接、熔断续审与人工裁决放行、端口探测诊断、发版复盘、门禁、禁语规则与自身架构门禁 |

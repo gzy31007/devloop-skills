@@ -167,7 +167,7 @@ def run_with_reaper(cmd, timeout_sec, cwd, spec="", fallback_cwd=""):
     if bad_code:
         return bad_code
     try:
-        with acquire_lock(timeout_sec):
+        with acquire_lock(timeout_sec, cwd=work_dir, ports_spec=eff_spec):
             return _execute(cmd, timeout_sec, work_dir, eff_spec)
     except LockPermissionError as exc:
         print(f"REAPER_LOCK_PERMISSION_DENIED: {exc}", file=sys.stderr)

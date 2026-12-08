@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import pathlib
@@ -21,9 +22,37 @@ class LockPermissionError(OSError):
     """Lock creation or acquisition was denied by OS/sandbox permissions."""
 
 
-def lock_file() -> pathlib.Path:
+def _short_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _normalized_ports_key(ports_spec: str) -> str:
+    eff = str(ports_spec or "").strip() or DEFAULT_PORTS_SPEC
+    return ",".join(str(p) for p in parse_ports(eff))
+
+
+def lock_file(
+    cwd: pathlib.Path | str | None = None,
+    ports_spec: str = "",
+    platform_name: str | None = None,
+) -> pathlib.Path:
+    """Resolve reaper lock path: env override > legacy default (no args) > cwd/ports scoped lock.
+
+    On Windows with active port cleanup, locks scope by normalized port set (custom ranges across
+    concurrent repos should be non-overlapping). On POSIX or '--ports none', locks scope by cwd.
+    """
     override = os.environ.get(LOCK_FILE_ENV)
-    return pathlib.Path(override).expanduser() if override else DEFAULT_LOCK
+    if override:
+        return pathlib.Path(override).expanduser()
+    raw_ports = str(ports_spec or "").strip()
+    if cwd is None and not raw_ports:
+        return DEFAULT_LOCK
+    eff_os = platform_name if platform_name is not None else os.name
+    base_dir = pathlib.Path(tempfile.gettempdir())
+    if is_none_ports(raw_ports) or eff_os != "nt":
+        norm_cwd = os.path.normcase(str(pathlib.Path(cwd or ".").expanduser().resolve()))
+        return base_dir / f"devloop-reaper-cwd-{_short_hash(norm_cwd)}.lock"
+    return base_dir / f"devloop-reaper-ports-{_short_hash(_normalized_ports_key(raw_ports))}.lock"
 
 
 def _unlock(handle) -> None:
@@ -61,11 +90,11 @@ def _lock(handle, wait_sec: float, path: pathlib.Path) -> None:
 
 
 @contextlib.contextmanager
-def acquire_lock(wait_sec: float):
+def acquire_lock(wait_sec: float, cwd: pathlib.Path | str | None = None, ports_spec: str = ""):
     if os.environ.get(LOCK_ENV) == "1":
         yield
         return
-    path = lock_file()
+    path = lock_file(cwd=cwd, ports_spec=ports_spec)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         handle = open(path, "a+b")

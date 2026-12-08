@@ -12,7 +12,7 @@ description: 按计划开分支编码：对照写审共用清单圈定高风险�
 新开版本从约定基线拉出 `feat/<版本>-<主题>` 分支开发，主干合并、打标签与 PR 交接交由 `/loop-ship` 处理。动工前先查询 `review-status`；若处于返工状态，先读取最新 `rNN-reject.md` 原件并严格按以下四步执行：
 
 ```bash
-python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --json
+python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --summary --json
 ```
 
 | 序号 | 返工步骤 | 执行标准 |
@@ -20,7 +20,7 @@ python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --json
 | 1 | 核验契约与事实 | 通读最新仍有待销项的 `rNN-reject.md` 覆盖表与第 5 节全部 `P1-1..N`（历史无编号原件按条目映射），架构/物理阻塞项优先，按根因归组对照验收条件核验；若属超出契约且候选零行为退化的过承诺，附受影响条款、复现证据与基线/候选对比修订 `DECISIONS.md`；涉及缩减核心承诺交人工拍板 |
 | 2 | 同类横扫与受阻补验 | 横扫兄弟控件、`edit`/`reset` 等对称路径与联动视图中的同因缺陷，同时补跑前轮覆盖表中因 `BLOCKED_BY` / `SKIPPED_ARCH` 跳过、本轮已解除阻塞的检查维度 |
 | 3 | 逐项修复与销项 | 覆盖全部 P1 类型（运行缺陷先红后绿写最小失败回归再修复、静态门禁/文档修复、获准 ADR 纠偏、无法单测复现问题的对应实证），按 `P1-1..N` 逐条销项零遗漏并留存退出码 |
-| 4 | 预检锁定提交 | 在 `.loop/handoff.md` 的「自测与返工验证证据」中按 `P1-1..N` 逐条列出修复摘要、验证命令/证据与补验结果，提交后运行 `devloop_ops.py preflight --cwd . --json`，凭新鲜通过输出锁定候选提交 |
+| 4 | 预检锁定提交 | 在 `.loop/handoff.md` 顶表「自测与返工验证证据」中以最新候选结果按 `P1-1..N` 逐条列出修复摘要、验证命令/证据与补验结果（往轮过程记录按需置底至 `## 历史轮次留档（可选）`），提交后运行 `devloop_ops.py preflight --cwd . --summary --json`，凭新鲜通过输出锁定候选提交 |
 
 编码前按本轮触达领域对照 `loop-review/references/review-checklist.md` 圈定高风险项并落实源头防错；交审前自选 1~2 项真实注入故障并留存新鲜命令输出。
 
@@ -46,10 +46,10 @@ python <loop-review-dir>/scripts/arch_gate.py --json .
 | 自研（`own`） | 代码、文档、清单版本与 `.loop/handoff.md` 一并提交至当前源分支 | `git status --porcelain` 为空 |
 | 客串（`external`） | 仅提交上游候选代码与获准变更，保持上游 `.loop/` 零跟踪 | `git status --porcelain` 为空且 `.loop/` 仅本地忽略 |
 
-提交后运行只读预检，全绿再通知审查；预检失败就地补齐后重新提交并重跑。JSON 字段约定：`review-status --json` 用 `head_sha` 表示当前提交（非 Git 目录 `is_git` 为 `false` 且省略该字段）；`preflight --json` 以 `candidate_sha` 为主字段并同步返回 `head_sha`（空仓 `HEAD_MISSING` 时两者均为空串，工作区解析失败退出 `2` 时省略）：
+提交后运行只读预检，全绿再通知审查；预检失败就地补齐后重新提交并重跑。JSON 字段约定：`review-status --summary --json` 输出核心路由字段与活跃告警，`head_sha` 表示当前提交（非 Git 目录 `is_git` 为 `false` 且省略该字段）；`preflight --summary --json` 返回 `candidate_sha`（同步镜像 `head_sha`）、`diff_files_count`、`violations`、`warnings` 与 `handoff_sha256`（完整 `diff_files` 在省略 `--summary` 时展开；空仓 `HEAD_MISSING` 时 SHA 为空串，工作区解析失败退出 `2` 时省略）：
 
 ```bash
-python <loop-review-dir>/scripts/devloop_ops.py preflight --cwd . --json
+python <loop-review-dir>/scripts/devloop_ops.py preflight --cwd . --summary --json
 ```
 
-主路径提示用户新开干净会话（推荐跨模型或跨工具）输入 `/loop-review`；支持只读子代理或跨 Agent 协作工具的宿主也可按 `/loop-review` 兜底分支执行。
+主路径提示用户新开干净会话（推荐跨模型或跨工具）执行审查；支持只读子代理或跨 Agent 协作工具的宿主也可按兜底分支执行。跨工具调用提示：Codex CLI 须用 `$loop-*` 前缀（如 `$loop-build` / `$loop-review`），其余常见宿主用 `/loop-*`。

@@ -13,7 +13,7 @@ description: Matt 式 Agent 工作环境复盘与归档收尾：读取指定作�
 
 | 一手输入 | 读取目标与命令 | 核查重点 |
 | --- | --- | --- |
-| 审查与交接记录 | 显式读取指定 `.loop/reviews/<scope-key>/`（或明确指定要复盘的归档作用域）与 `.loop/handoff.md` | 打回根因（`method`/`env`）、第 6 节 P2/P3、漏接项、`.ship.json` 绑定及 `adjudicated` 人工裁决接受的局限 |
+| 审查与交接记录 | 显式读取指定 `.loop/reviews/<scope-key>/`（或明确指定要复盘的归档作用域）与 `.loop/handoff.md`（多轮交接优先按行号范围切片读取顶表、自检表与文档同步声明，按需再读底部历史留档） | 打回根因（`method`/`env`）、第 6 节 P2/P3、漏接项、`.ship.json` 绑定及 `adjudicated` 人工裁决接受的局限 |
 | 提交历史 | `git log --oneline -n 20` 及本轮基线至当前范围提交 | 返工震荡热点、跨文件联动漏改、重复修补 |
 | 会话摩擦记录 | 当前或指定会话中的报错、工具超时、重跑与卡点 | 缺寻路入口、隐性前置条件、环境噪音与无效回环 |
 | 发版抽检意见 | `.loop/reviews/<scope-key>.ship.json` 中的 `sampling_note`（若有）、`/loop-ship` 人工抽检反馈或用户显式提供的文字要点（跳过远端公开评论区、附件与外链） | 标准预期差、文档表达盲区与可回滚风险 |
@@ -63,6 +63,6 @@ python <loop-review-dir>/scripts/devloop_ops.py review-archive --cwd . --version
 
 # 3. 终态核验：端口空闲（缺省读取 .loop/config.json ports，跨 worktree 补 --state-root）、路由更新、工作树干净
 python <loop-review-dir>/scripts/reap_and_run.py --status --cwd . --json
-python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --json
+python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --summary --json
 git status --porcelain
 ```

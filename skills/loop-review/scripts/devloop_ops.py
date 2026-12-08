@@ -23,6 +23,7 @@ from devloop_preflight import check_tmp_residuals, evaluate_preflight
 from devloop_reviews import run_review_record
 from devloop_ship import run_ship_record
 from devloop_status import run_review_status
+from devloop_summary import summarize_preflight, summarize_review_status
 
 LOCAL_SKILL_DIRS = (".opencode/skills", ".agents/skills", ".claude/skills", "skills", "kits/devloop/skills")
 GLOBAL_SKILL_DIRS = (".agents/skills", ".config/opencode/skills", ".claude/skills", ".codex/skills", ".opencode/skills")
@@ -92,7 +93,7 @@ def _cmd_preflight(args: argparse.Namespace) -> int:
         mode=args.mode, version=args.version, branch=args.branch, baseline=args.baseline, reviewed_sha=args.reviewed_sha,
     )
     payload["warnings"] = check_tmp_residuals(roots) if roots is not None else []
-    _emit(payload, args.json)
+    _emit(summarize_preflight(payload) if args.summary else payload, args.json)
     return code
 
 
@@ -131,7 +132,7 @@ def _cmd_review_status(args: argparse.Namespace) -> int:
         pathlib.Path(args.cwd), state_root=args.state_root, docs_root=args.docs_root,
         mode=args.mode, version=args.version, branch=args.branch,
     )
-    _emit(payload, args.json)
+    _emit(summarize_review_status(payload) if args.summary else payload, args.json)
     return code
 
 
@@ -176,6 +177,7 @@ def _add_review_parsers(sub) -> None:
     _add_str_args(p_pf, ("--state-root", "--docs-root", "--version", "--branch", "--baseline", "--reviewed-sha"))
     p_pf.add_argument("--cwd", default=".")
     p_pf.add_argument("--mode", default="", choices=["", "own", "external"])
+    p_pf.add_argument("--summary", action="store_true")
     p_pf.add_argument("--json", action="store_true")
     p_pf.set_defaults(handler=_cmd_preflight)
 
@@ -204,6 +206,7 @@ def _add_review_parsers(sub) -> None:
     _add_str_args(p_st, ("--state-root", "--docs-root", "--version", "--branch"))
     p_st.add_argument("--cwd", default=".")
     p_st.add_argument("--mode", default="", choices=["", "own", "external"])
+    p_st.add_argument("--summary", action="store_true")
     p_st.add_argument("--json", action="store_true")
     p_st.set_defaults(handler=_cmd_review_status)
 

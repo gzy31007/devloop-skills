@@ -9,7 +9,7 @@ npx skills add gzy31007/devloop-skills -g
 npx skills add gzy31007/devloop-skills
 ```
 
-重复执行上述命令可整套同步更新全部技能。
+重复执行上述命令可整套同步更新全部技能；Codex CLI 使用 `$loop-*` 前缀触发，其余常见宿主使用 `/loop-*`。
 
 ## 技能清单
 
