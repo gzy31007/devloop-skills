@@ -53,6 +53,6 @@ python <loop-review-dir>/scripts/devloop_ops.py ship-record --cwd . --mode exter
 
 ## 三、终态核验与交接下步
 
-确认 `reap_and_run.py --status --cwd . --json`（跨 worktree 加 `--state-root <主工作区>`）返回 `exit 0`、`probe_status != "unknown"`、`listening` 为空且 `git status --porcelain` 为空。保留 `.loop/reviews/<scope-key>/` 与 `.loop/reviews/<scope-key>.ship.json` 活跃不归档，提示用户执行 `/loop-retro` 完成工作环境复盘与归档收尾。
+确认 `reap_and_run.py --status --cwd . --json`（跨 worktree 加 `--state-root <主工作区>`）返回 `exit 0`、`probe_status != "unknown"`、`listening` 为空且 `git status --porcelain` 为空。保留 `.loop/reviews/<scope-key>/` 与 `.loop/reviews/<scope-key>.ship.json` 活跃不归档，提示用户执行 `/loop-retro` 完成工作环境复盘与归档收尾（若存在可选 `ROADMAP.md`，一并核对里程碑状态）。
 
 发版收尾默认对全部 worktree 保持只读，并在交接摘要中列出临时 worktree 路径与 `.tmp` 告警路径。仅在终态核验完成后且用户针对具体路径明确授权时，复核该 worktree 确属本轮创建且工作树干净，再执行无 `--force` 的 `git worktree remove <path>`。
