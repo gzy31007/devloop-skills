@@ -210,7 +210,7 @@ def _check_publish_sync():
 
 
 def check_skills():
-    assert len(KIT_SKILLS) == 10 and {"loop-ship", "grilling", "loop-roadmap"}.issubset(KIT_SKILLS), KIT_SKILLS
+    assert len(KIT_SKILLS) == 11 and {"loop-ship", "grilling", "loop-roadmap", "loop-ui-audit"}.issubset(KIT_SKILLS), KIT_SKILLS
     _check_publish_sync()
     expected = set(KIT_SKILLS)
     found = {path.parent.name for path in SKILLS.glob("*/SKILL.md")}

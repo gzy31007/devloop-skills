@@ -25,3 +25,4 @@ npx skills add gzy31007/devloop-skills
 | `loop-ship` | 人工抽检摘要、两阶段发版门禁、快进合主干打标或 PR 交接凭据 |
 | `loop-retro` | 四路输入工作环境诊断、分级提案受控落地与抗崩溃审查归档 |
 | `loop-roadmap` | 主链外可选项目长期路线图讨论、现状对账与受控单文件维护 |
+| `loop-ui-audit` | 主链外可选单界面只读 UI 审计与 `DESIGN.md` 受控维护 |

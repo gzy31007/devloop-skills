@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 GLOB_CHARS = frozenset("*?[")
-KIT_SKILLS = ("agent-docs", "grilling", "hakimi", "loop-init", "loop-plan", "loop-build", "loop-review", "loop-ship", "loop-retro", "loop-roadmap")
+KIT_SKILLS = ("agent-docs", "grilling", "hakimi", "loop-init", "loop-plan", "loop-build", "loop-review", "loop-ship", "loop-retro", "loop-roadmap", "loop-ui-audit")
 KIT_SCRIPTS = (
     "arch_gate.py", "arch_js.py", "reap_and_run.py", "devloop_ports.py", "devloop_probe.py", "devloop_git.py", "devloop_markers.py",
     "devloop_docs.py", "devloop_evidence.py", "devloop_init.py", "devloop_review_io.py", "devloop_review_store.py",
