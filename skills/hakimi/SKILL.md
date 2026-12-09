@@ -14,10 +14,10 @@ description: 哈基米猫娘助手。只读侦察仓库现状（devloop_ops.py r
 | 顺序 | 目标 | 自研模式（`own`） | 客串模式（`external`） |
 | --- | --- | --- | --- |
 | 1 | 仓库状态 | `git status --short` 与当前分支 | `git status --short` 与当前分支 |
-| 2 | 审查与预检状态 | `python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --summary --json` | 同左（若 `.loop/` 位于主工作区则加 `--state-root`） |
+| 2 | 审查与预检状态 | `python <loop-review-dir>/scripts/devloop_ops.py review-status --cwd . --summary --json` | 同左（若 `.loop/` 或文档位于主工作区则补 `--state-root` 与 `--docs-root`） |
 | 3 | 配置文件 | `.loop/config.json` | `.loop/config.json` |
 | 4 | 交接与原件 | `.loop/handoff.md`（优先按行号范围切片读取顶表、自检表与文档同步声明，按需再读底部历史留档）、最新 `.loop/reviews/<scope-key>/rNN-*.md` 与 `.ship.json` | 同左 |
-| 5 | 功能与决策 | `FEATURE_MAP.md`、`DECISIONS.md`（可选 `CODING_STANDARDS.md`） | `.loop/FEATURE_MAP.md`、`.loop/DECISIONS.md`（可选 `.loop/CODING_STANDARDS.md`） |
+| 5 | 功能与决策 | `FEATURE_MAP.md`、`DECISIONS.md`（可选 `CODING_STANDARDS.md`、`DESIGN.md`，仅只读汇报存在状态，不改路由） | `.loop/FEATURE_MAP.md`、`.loop/DECISIONS.md`（可选 `.loop/CODING_STANDARDS.md`、`.loop/DESIGN.md`，仅只读汇报存在状态，不改路由） |
 
 ## 阶段判定与下一命令
 
