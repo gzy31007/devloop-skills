@@ -1,6 +1,6 @@
 # devloop-skills
 
-跨编码 Agent 通用研发闭环技能套件，适用于 Antigravity、Claude Code、Codex 与 OpenCode。
+跨编码 Agent 通用研发闭环技能套件，适用于 Antigravity、Claude Code、Codex、OpenCode 与 Pi。
 
 ## 安装与更新
 
